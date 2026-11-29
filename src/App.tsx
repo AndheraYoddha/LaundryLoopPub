@@ -27,7 +27,6 @@ import {
 } from './types/laundry';
 import {
   DEFAULT_WEEKLY_ALLOCATION,
-  calculateLaundryStats,
   getNextUpcomingLoad,
 } from './utils/scheduleRules';
 import {
@@ -45,7 +44,6 @@ import {
 
 import { Header } from './components/Header';
 import { AuthScreen } from './components/AuthScreen';
-import { MachineGuideCard } from './components/MachineGuideCard';
 import { SummaryStats } from './components/SummaryStats';
 import { PostponedLoadsSection } from './components/PostponedLoadsSection';
 import { WeekCalendar } from './components/WeekCalendar';
@@ -65,11 +63,6 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
 
-  const isDemoMode = typeof window !== 'undefined' && (
-    new URLSearchParams(window.location.search).get('autostart') === '1' ||
-    new URLSearchParams(window.location.search).get('demo') === '1'
-  );
-
   // Household settings & loads
   const [config, setConfig] = useState<HouseholdConfig>({
     householdId: HOUSEHOLD_ID,
@@ -86,114 +79,6 @@ export default function App() {
     getMondayToSundayWeek(todayStr)
   );
   const [selectedFilter, setSelectedFilter] = useState<Occupant | 'All'>('All');
-  const [isGuideOpen, setIsGuideOpen] = useState(true);
-
-  // Seed demo data if demo mode is enabled
-  useEffect(() => {
-    if (isDemoMode && !currentUser) {
-      const week = getMondayToSundayWeek(todayStr);
-      const demoLoads: LaundryLoad[] = [
-        {
-          id: `demo_${week[0]}_Mother`,
-          scheduledDate: week[0],
-          originalDate: week[0],
-          assignedTo: 'Mother',
-          originalOwner: 'Mother',
-          status: 'completed',
-          notes: 'Cotton daily wear & tea towels',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: `demo_${week[1]}_Father`,
-          scheduledDate: week[1],
-          originalDate: week[1],
-          assignedTo: 'Father',
-          originalOwner: 'Father',
-          status: 'completed',
-          notes: 'Office formal shirts (gentle spin)',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: `demo_${week[2]}_Me`,
-          scheduledDate: week[2],
-          originalDate: week[2],
-          assignedTo: 'Me',
-          originalOwner: 'Me',
-          status: 'washing',
-          notes: 'Gym clothes & denim jeans',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: `demo_${week[3]}_Mother`,
-          scheduledDate: week[3],
-          originalDate: week[3],
-          assignedTo: 'Mother',
-          originalOwner: 'Mother',
-          status: 'planned',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: `demo_${week[4]}_Father`,
-          scheduledDate: addDays(week[4], 1),
-          originalDate: week[4],
-          assignedTo: 'Father',
-          originalOwner: 'Father',
-          status: 'delayed',
-          delayReason: 'Rain',
-          isConflictApproved: true,
-          notes: 'Postponed due to monsoon showers',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: `demo_${week[5]}_Me`,
-          scheduledDate: week[5],
-          originalDate: week[5],
-          assignedTo: 'Me',
-          originalOwner: 'Me',
-          status: 'planned',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: `demo_${week[6]}_Bedding`,
-          scheduledDate: week[6],
-          originalDate: week[6],
-          assignedTo: 'Bedding',
-          originalOwner: 'Bedding',
-          status: 'planned',
-          notes: 'Shared bedsheets & pillowcases (9kg load)',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: `demo_${week[4]}_Guest`,
-          scheduledDate: week[4],
-          originalDate: week[4],
-          assignedTo: 'Guest',
-          originalOwner: 'Guest',
-          status: 'planned',
-          notes: 'Visiting for the weekend • Special linen cycle',
-          isConflictApproved: true,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-      ];
-      setConfig((prev) => ({
-        ...prev,
-        guestConfig: {
-          enabled: true,
-          displayName: 'Uncle Rohan',
-        },
-      }));
-      setLoads(demoLoads);
-      setIsDataLoading(false);
-    }
-  }, [isDemoMode, currentUser, todayStr]);
 
   // Modals & User Feedback
   const [rescheduleLoad, setRescheduleLoad] = useState<LaundryLoad | null>(null);
@@ -549,8 +434,7 @@ export default function App() {
   const todayDayOfWeekIndex = getCurrentKolkataDayOfWeek(todayStr) as 0 | 1 | 2 | 3 | 4 | 5 | 6;
   const todayAssigned = config.weeklyAllocation[todayDayOfWeekIndex];
 
-  // Derived state: stats & upcoming
-  const stats = useMemo(() => calculateLaundryStats(loads), [loads]);
+  // Derived state: upcoming load
   const nextLoad = useMemo(() => getNextUpcomingLoad(loads, todayStr), [loads, todayStr]);
 
   // Derived state: delayed loads that retain priority
@@ -592,19 +476,6 @@ export default function App() {
   const handleSaveNotificationSettings = useCallback((newSettings: DeviceNotificationSettings) => {
     setDeviceNotificationSettings(newSettings);
     saveDeviceNotificationSettings(newSettings);
-  }, []);
-
-  const handleTriggerTestAlert = useCallback((title: string, message: string) => {
-    setInAppAlerts((prev) => [
-      ...prev,
-      {
-        id: `test_${Date.now()}`,
-        title,
-        message,
-        type: 'info',
-        timestamp: new Date().toISOString(),
-      },
-    ]);
   }, []);
 
   const handleDismissAlert = useCallback((id: string) => {
@@ -654,7 +525,7 @@ export default function App() {
   }, [runReminderCheck]);
 
   // If Auth is loading
-  if (isAuthLoading && !isDemoMode) {
+  if (isAuthLoading) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
         <Loader2 className="w-8 h-8 text-sky-600 animate-spin mb-3" />
@@ -664,7 +535,7 @@ export default function App() {
   }
 
   // If Not Logged In or Email Not Verified
-  if (!isDemoMode && (!currentUser || !currentUser.emailVerified)) {
+  if (!currentUser || !currentUser.emailVerified) {
     return (
       <AuthScreen
         currentUser={currentUser}
@@ -686,8 +557,6 @@ export default function App() {
         onOpenHistoryModal={() => setIsHistoryModalOpen(true)}
         onOpenGuestModal={() => setIsGuestModalOpen(true)}
         onOpenNotificationsModal={() => setIsNotificationsModalOpen(true)}
-        onToggleGuide={() => setIsGuideOpen(!isGuideOpen)}
-        isGuideOpen={isGuideOpen}
         onSignOut={handleSignOut}
       />
 
@@ -695,13 +564,8 @@ export default function App() {
         {/* Device In-App Reminder Banner Fallback */}
         <InAppNotificationBanner alerts={inAppAlerts} onDismissAlert={handleDismissAlert} />
 
-        {/* Machine Capacity Guidance Banner */}
-        {isGuideOpen && (
-          <MachineGuideCard onClose={() => setIsGuideOpen(false)} />
-        )}
-
-        {/* Summary Stats & Next Upcoming Load */}
-        <SummaryStats stats={stats} nextLoad={nextLoad} />
+        {/* Next Upcoming Load */}
+        <SummaryStats nextLoad={nextLoad} />
 
         {/* Fairness Protection: Postponed Loads Section */}
         <PostponedLoadsSection
@@ -797,7 +661,6 @@ export default function App() {
           guestDisplayName={guestDisplayName}
           onClose={() => setIsNotificationsModalOpen(false)}
           onSaveSettings={handleSaveNotificationSettings}
-          onTriggerTestAlert={handleTriggerTestAlert}
         />
       )}
     </div>

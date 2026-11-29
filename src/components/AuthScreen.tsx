@@ -257,7 +257,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ currentUser, onRefreshAu
           </button>
         </form>
 
-        <div className="mt-6 pt-4 border-t border-slate-100 text-center space-y-2">
+        <div className="mt-6 pt-4 border-t border-slate-100 text-center">
           <p className="text-xs text-slate-600">
             {isRegistering ? 'Already created the household account?' : 'First time setting up the household?'}
             <button
@@ -272,15 +272,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ currentUser, onRefreshAu
               {isRegistering ? 'Log In' : 'Register Account'}
             </button>
           </p>
-
-          <div>
-            <a
-              href="?demo=1"
-              className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-sky-600 transition-colors"
-            >
-              <span>Explore Dashboard Preview (Demo Mode)</span>
-            </a>
-          </div>
         </div>
       </div>
     </div>

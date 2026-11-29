@@ -6,7 +6,7 @@
 import React from 'react';
 import { Occupant, GuestConfig, getOccupantDisplayName } from '../types/laundry';
 import { formatKolkataDisplay, getTodayKolkata } from '../utils/kolkataDate';
-import { Shirt, History, Settings, Scale, LogOut, UserPlus, Bell } from 'lucide-react';
+import { Shirt, History, Settings, LogOut, UserPlus, Bell } from 'lucide-react';
 
 interface HeaderProps {
   selectedFilter: Occupant | 'All';
@@ -19,8 +19,6 @@ interface HeaderProps {
   onOpenHistoryModal: () => void;
   onOpenGuestModal: () => void;
   onOpenNotificationsModal: () => void;
-  onToggleGuide: () => void;
-  isGuideOpen: boolean;
   onSignOut: () => void;
 }
 
@@ -35,8 +33,6 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenHistoryModal,
   onOpenGuestModal,
   onOpenNotificationsModal,
-  onToggleGuide,
-  isGuideOpen,
   onSignOut,
 }) => {
   const todayDateStr = getTodayKolkata();
@@ -97,20 +93,6 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="hidden sm:inline font-medium">Guest</span>
               </button>
             )}
-
-            <button
-              onClick={onToggleGuide}
-              aria-label="Toggle 9kg machine capacity guide"
-              title="9kg Machine Guide"
-              className={`p-2 rounded-lg border text-xs flex items-center gap-1 transition-colors ${
-                isGuideOpen
-                  ? 'bg-amber-50 text-amber-800 border-amber-300'
-                  : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-              }`}
-            >
-              <Scale className="w-4 h-4" />
-              <span className="hidden sm:inline font-medium">9kg</span>
-            </button>
 
             <button
               onClick={onOpenNotificationsModal}

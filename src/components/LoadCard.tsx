@@ -133,7 +133,7 @@ export const LoadCard: React.FC<LoadCardProps> = ({
           </button>
 
           {showStatusMenu && (
-            <div className="absolute right-0 top-7 w-36 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 text-xs">
+            <div className="absolute right-0 top-7 w-40 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 text-xs">
               {(['planned', 'washing', 'drying', 'completed', 'delayed', 'skipped'] as LoadStatus[]).map((st) => (
                 <button
                   key={st}
@@ -153,6 +153,47 @@ export const LoadCard: React.FC<LoadCardProps> = ({
                   {load.status === st && <span className="w-1.5 h-1.5 rounded-full bg-sky-600" />}
                 </button>
               ))}
+
+              <div className="my-1 border-t border-slate-100" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowStatusMenu(false);
+                  onOpenRainDelayModal(load);
+                }}
+                className="w-full text-left px-3 py-1.5 text-amber-800 hover:bg-amber-50 flex items-center gap-2 font-medium cursor-pointer"
+              >
+                <CloudRain className="w-3.5 h-3.5 text-amber-600" />
+                <span>Rain Delay</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowStatusMenu(false);
+                  onOpenNotesModal(load);
+                }}
+                className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-slate-50 flex items-center gap-2 font-medium cursor-pointer"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-slate-400" />
+                <span>{load.notes ? 'Edit Note' : 'Add Note'}</span>
+              </button>
+
+              {isDeletable && onDeleteLoad && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowStatusMenu(false);
+                    onDeleteLoad(load);
+                  }}
+                  aria-label={`Delete schedule for ${getOccupantDisplayName(load.assignedTo, guestDisplayName)}`}
+                  className="w-full text-left px-3 py-1.5 text-rose-600 hover:bg-rose-50 flex items-center gap-2 font-medium cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                  <span>Delete</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -164,12 +205,12 @@ export const LoadCard: React.FC<LoadCardProps> = ({
         </p>
       )}
 
-      {/* Action buttons */}
-      <div className="flex items-center gap-1.5 mt-3 pt-2 border-t border-slate-100 flex-wrap">
-        {load.status !== 'completed' && load.status !== 'skipped' && (
+      {/* Primary next-step action button */}
+      {load.status !== 'completed' && load.status !== 'skipped' && (
+        <div className="mt-3 pt-2 border-t border-slate-100">
           <button
             onClick={handleNextStatus}
-            className="py-1 px-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+            className="py-1.5 px-3 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             {load.status === 'planned' && (
               <>
@@ -192,35 +233,8 @@ export const LoadCard: React.FC<LoadCardProps> = ({
               </>
             )}
           </button>
-        )}
-
-        <button
-          onClick={() => onOpenRainDelayModal(load)}
-          className="py-1 px-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer"
-        >
-          <CloudRain className="w-3 h-3 text-amber-600" /> Rain Delay
-        </button>
-
-        <button
-          onClick={() => onOpenNotesModal(load)}
-          className="py-1 px-2 text-slate-600 hover:bg-slate-100 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer"
-        >
-          <MessageSquare className="w-3 h-3 text-slate-400" />
-          {load.notes ? 'Edit Note' : 'Add Note'}
-        </button>
-
-        {isDeletable && onDeleteLoad && (
-          <button
-            type="button"
-            onClick={() => onDeleteLoad(load)}
-            aria-label={`Delete schedule for ${getOccupantDisplayName(load.assignedTo, guestDisplayName)}`}
-            title="Delete this schedule"
-            className="ml-auto p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg text-xs transition-colors cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 };
