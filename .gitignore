@@ -7,7 +7,4 @@ coverage/
 .env*
 !.env.example
 CODEBASE_SNAPSHOT.md
-android/
-ios/
-android/
 ios/
