@@ -1,0 +1,123 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Verified Household Account check
+    // REPLACE 'doyourhome@gmail.com' with your actual household email if using another account
+    function isApprovedHousehold() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'doyourhome@gmail.com'
+          || request.auth.token.email == 'family@laundry.local'
+        );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateFormat(d) {
+      return d is string && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidOccupant(person) {
+      return person in ['Mother', 'Father', 'Me', 'Bedding', 'Guest'];
+    }
+
+    function isValidStatus(status) {
+      return status in ['planned', 'washing', 'drying', 'completed', 'delayed', 'skipped'];
+    }
+
+    function isValidGuestConfig(gc) {
+      return gc is map
+        && gc.keys().hasAll(['enabled', 'displayName'])
+        && gc.keys().hasOnly(['enabled', 'displayName'])
+        && gc.enabled is bool
+        && gc.displayName is string
+        && gc.displayName.size() <= 64;
+    }
+
+    function isValidHouseholdConfig(data) {
+      return data.keys().hasAll(['householdId', 'weeklyAllocation', 'machineCapacityKg', 'updatedAt'])
+        && data.keys().hasOnly(['householdId', 'weeklyAllocation', 'machineCapacityKg', 'guestConfig', 'updatedAt', 'updatedBy'])
+        && data.householdId is string && data.householdId.size() <= 64
+        && data.weeklyAllocation is map
+        && data.machineCapacityKg is number && data.machineCapacityKg > 0 && data.machineCapacityKg <= 25
+        && (!('guestConfig' in data) || isValidGuestConfig(data.guestConfig))
+        && data.updatedAt is string && data.updatedAt.size() <= 64
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    function isValidLoad(data) {
+      return data.keys().hasAll(['id', 'scheduledDate', 'originalDate', 'assignedTo', 'originalOwner', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'scheduledDate', 'originalDate', 'assignedTo', 'originalOwner', 'status', 'notes', 'delayReason', 'isConflictApproved', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() <= 128
+        && isValidDateFormat(data.scheduledDate)
+        && isValidDateFormat(data.originalDate)
+        && isValidOccupant(data.assignedTo)
+        && isValidOccupant(data.originalOwner)
+        && isValidStatus(data.status)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && (!('delayReason' in data) || (data.delayReason is string && data.delayReason.size() <= 200))
+        && (!('isConflictApproved' in data) || (data.isConflictApproved is bool))
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    match /households/{householdId} {
+      allow get: if isApprovedHousehold() && isValidId(householdId);
+
+      match /config/{configId} {
+        allow get, list: if isApprovedHousehold() && isValidId(householdId);
+        allow create: if isApprovedHousehold()
+          && isValidId(householdId)
+          && isValidId(configId)
+          && isValidHouseholdConfig(request.resource.data);
+        allow update: if isApprovedHousehold()
+          && isValidId(householdId)
+          && isValidId(configId)
+          && isValidHouseholdConfig(request.resource.data);
+      }
+
+      match /loads/{loadId} {
+        // Allows reading current and historical loads at all times
+        allow get, list: if isApprovedHousehold() && isValidId(householdId);
+
+        // Allows creating regular loads; guest loads require guest feature to be enabled
+        allow create: if isApprovedHousehold()
+          && isValidId(householdId)
+          && isValidId(loadId)
+          && isValidLoad(request.resource.data)
+          && (
+            request.resource.data.assignedTo != 'Guest'
+            || (
+              exists(/databases/$(database)/documents/households/$(householdId)/config/master)
+              && get(/databases/$(database)/documents/households/$(householdId)/config/master).data.guestConfig.enabled == true
+            )
+          );
+
+        // Allows updating load status, notes, or delays while protecting immortal fields
+        allow update: if isApprovedHousehold()
+          && isValidId(householdId)
+          && isValidId(loadId)
+          && isValidLoad(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.originalDate == resource.data.originalDate
+          && request.resource.data.originalOwner == resource.data.originalOwner
+          && request.resource.data.createdAt == resource.data.createdAt;
+
+        allow delete: if isApprovedHousehold() && isValidId(householdId) && isValidId(loadId);
+      }
+    }
+  }
+}

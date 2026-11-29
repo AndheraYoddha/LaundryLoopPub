@@ -1,0 +1,127 @@
+{
+  "entities": {
+    "householdConfig": {
+      "title": "Household Configuration",
+      "description": "Weekly laundry allocation and household settings for the 3-person family plus optional guest profile",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "description": "Identifier for the household",
+          "maxLength": 64
+        },
+        "weeklyAllocation": {
+          "type": "object",
+          "description": "Map of day index (0=Sunday to 6=Saturday) to assigned person or bedding"
+        },
+        "machineCapacityKg": {
+          "type": "number",
+          "description": "Machine rated capacity in kilograms (9 kg)"
+        },
+        "guestConfig": {
+          "type": "object",
+          "description": "Optional guest settings with enabled flag and guest display name",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether guest laundry scheduling is enabled"
+            },
+            "displayName": {
+              "type": "string",
+              "description": "Display name of the current guest",
+              "maxLength": 64
+            }
+          }
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last schedule update",
+          "maxLength": 64
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "User email or identifier who updated the configuration",
+          "maxLength": 128
+        }
+      },
+      "required": ["householdId", "weeklyAllocation", "machineCapacityKg", "updatedAt"]
+    },
+    "laundryLoad": {
+      "title": "Laundry Load Occurrence",
+      "description": "An individual scheduled laundry session with date, assignee, status, notes, and delay tracking",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique occurrence document ID (e.g. load_2026-10-22 or load_2026-10-22_Mother or load_2026-10-22_Guest_123)",
+          "maxLength": 128
+        },
+        "scheduledDate": {
+          "type": "string",
+          "description": "Scheduled date in YYYY-MM-DD format (Asia/Kolkata timezone)",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "originalDate": {
+          "type": "string",
+          "description": "Original scheduled date before any delay in YYYY-MM-DD format",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "assignedTo": {
+          "type": "string",
+          "description": "Occupant name: Mother, Father, Me, Bedding, or Guest",
+          "enum": ["Mother", "Father", "Me", "Bedding", "Guest"],
+          "maxLength": 32
+        },
+        "originalOwner": {
+          "type": "string",
+          "description": "Original occupant name assigned before any delay",
+          "enum": ["Mother", "Father", "Me", "Bedding", "Guest"],
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "description": "Current lifecycle status of the load",
+          "enum": ["planned", "washing", "drying", "completed", "delayed", "skipped"],
+          "maxLength": 20
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional notes regarding wash cycle, fabrics, or instructions",
+          "maxLength": 500
+        },
+        "delayReason": {
+          "type": "string",
+          "description": "Reason for postponement if delayed (Rain, Clothes not dry, Machine unavailable, Other)",
+          "maxLength": 200
+        },
+        "isConflictApproved": {
+          "type": "boolean",
+          "description": "Whether household confirmed placing this load onto another person's allocated day"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp when the load was created",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last update",
+          "maxLength": 64
+        }
+      },
+      "required": ["id", "scheduledDate", "originalDate", "assignedTo", "originalOwner", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/households/{householdId}/config/{configId}": {
+      "schema": "householdConfig",
+      "description": "Master household schedule allocation, guest configuration, and machine settings"
+    },
+    "/households/{householdId}/loads/{loadId}": {
+      "schema": "laundryLoad",
+      "description": "Daily scheduled laundry loads, guest laundry, status, and rain delay history"
+    }
+  }
+}
