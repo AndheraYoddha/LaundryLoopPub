@@ -8,3 +8,4 @@ coverage/
 !.env.example
 CODEBASE_SNAPSHOT.md
 ios/
+.firebase/

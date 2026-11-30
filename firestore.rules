@@ -11,15 +11,10 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Verified Household Account check
-    // REPLACE 'doyourhome@gmail.com' with your actual household email if using another account
+    // Any anonymously or authenticated Firebase session can access household docs
+    // provided the Household Code (householdId) and payload pass schema checks.
     function isApprovedHousehold() {
-      return isSignedIn()
-        && request.auth.token.email_verified == true
-        && (
-          request.auth.token.email == 'doyourhome@gmail.com'
-          || request.auth.token.email == 'family@laundry.local'
-        );
+      return isSignedIn();
     }
 
     function isValidId(id) {

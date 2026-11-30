@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { User, onAuthStateChanged, signOut } from 'firebase/auth';
+import { User, onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -43,7 +43,6 @@ import {
 } from './utils/notifications';
 
 import { Header } from './components/Header';
-import { AuthScreen } from './components/AuthScreen';
 import { SummaryStats } from './components/SummaryStats';
 import { PostponedLoadsSection } from './components/PostponedLoadsSection';
 import { WeekCalendar } from './components/WeekCalendar';
@@ -55,21 +54,46 @@ import { NotesModal } from './components/NotesModal';
 import { DeleteScheduleModal } from './components/DeleteScheduleModal';
 import { DeviceNotificationsModal } from './components/DeviceNotificationsModal';
 import { InAppNotificationBanner } from './components/InAppNotificationBanner';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { Loader2, RefreshCw, Shirt, KeyRound, Shuffle, AlertCircle, ArrowRight } from 'lucide-react';
 
-const HOUSEHOLD_ID = 'default';
+const HOUSEHOLD_STORAGE_KEY = 'laundryloop_household_id_v1';
+const HOUSEHOLD_CODE_REGEX = /^[a-zA-Z0-9-]{4,32}$/;
+
+function getSavedHouseholdId(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const saved = localStorage.getItem(HOUSEHOLD_STORAGE_KEY)?.trim() || '';
+    return HOUSEHOLD_CODE_REGEX.test(saved) ? saved : '';
+  } catch {
+    return '';
+  }
+}
+
+function generateRandomHouseholdCode(): string {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let suffix = '';
+  for (let i = 0; i < 4; i++) {
+    suffix += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return `home-${suffix}`;
+}
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [householdId, setHouseholdId] = useState<string>(() => getSavedHouseholdId());
+  const [householdInput, setHouseholdInput] = useState<string>('');
+  const [householdError, setHouseholdError] = useState<string | null>(null);
 
   // Household settings & loads
-  const [config, setConfig] = useState<HouseholdConfig>({
-    householdId: HOUSEHOLD_ID,
+  const [config, setConfig] = useState<HouseholdConfig>(() => ({
+    householdId: getSavedHouseholdId() || 'default',
     weeklyAllocation: DEFAULT_WEEKLY_ALLOCATION,
     machineCapacityKg: 9,
     updatedAt: new Date().toISOString(),
-  });
+  }));
   const [loads, setLoads] = useState<LaundryLoad[]>([]);
   const [isDataLoading, setIsDataLoading] = useState(true);
 
@@ -98,37 +122,90 @@ export default function App() {
     testConnection().catch(console.warn);
   }, []);
 
-  // 2. Auth State Listener
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
+  // 2. Silent Anonymous Auth State Listener
+  const ensureAnonymousSession = useCallback(async () => {
+    setIsAuthLoading(true);
+    setAuthError(null);
+    try {
+      const cred = await signInAnonymously(auth);
+      setCurrentUser(cred.user);
+    } catch (err) {
+      console.error('Anonymous sign-in failed:', err);
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to connect anonymous sync session.'
+      );
+    } finally {
       setIsAuthLoading(false);
-    });
-    return () => unsubscribe();
+    }
   }, []);
 
-  const handleRefreshAuth = async () => {
-    if (auth.currentUser) {
-      await auth.currentUser.reload();
-      setCurrentUser({ ...auth.currentUser });
-    }
-  };
-
-  const handleSignOut = async () => {
-    await signOut(auth);
-  };
-
-  // 3. Firestore Realtime Listeners (Only when verified user is signed in)
   useEffect(() => {
-    if (!currentUser || !currentUser.emailVerified) {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        setCurrentUser(user);
+        setAuthError(null);
+        setIsAuthLoading(false);
+      } else {
+        ensureAnonymousSession();
+      }
+    });
+    return () => unsubscribe();
+  }, [ensureAnonymousSession]);
+
+  const handleJoinHousehold = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = householdInput.trim().toLowerCase();
+    if (!HOUSEHOLD_CODE_REGEX.test(cleaned)) {
+      setHouseholdError('Use 4–32 letters, numbers, or hyphens (e.g., home-4k9x).');
+      return;
+    }
+    setHouseholdError(null);
+    try {
+      localStorage.setItem(HOUSEHOLD_STORAGE_KEY, cleaned);
+    } catch {
+      // Continue in-memory if storage is restricted
+    }
+    setLoads([]);
+    setConfig({
+      householdId: cleaned,
+      weeklyAllocation: DEFAULT_WEEKLY_ALLOCATION,
+      machineCapacityKg: 9,
+      updatedAt: new Date().toISOString(),
+    });
+    setHouseholdId(cleaned);
+  };
+
+  const handleGenerateCode = () => {
+    setHouseholdInput(generateRandomHouseholdCode());
+    setHouseholdError(null);
+  };
+
+  const handleSwitchHousehold = useCallback(() => {
+    try {
+      localStorage.removeItem(HOUSEHOLD_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    setIsScheduleModalOpen(false);
+    setLoads([]);
+    setHouseholdInput(householdId);
+    setHouseholdError(null);
+    setHouseholdId('');
+  }, [householdId]);
+
+  // 3. Firestore Realtime Listeners (Only when anonymous user and householdId are ready)
+  useEffect(() => {
+    if (!currentUser || !householdId) {
       setIsDataLoading(false);
       return;
     }
 
     setIsDataLoading(true);
 
-    const configDocRef = doc(db, 'households', HOUSEHOLD_ID, 'config', 'master');
-    const loadsColRef = collection(db, 'households', HOUSEHOLD_ID, 'loads');
+    const configDocRef = doc(db, 'households', householdId, 'config', 'master');
+    const loadsColRef = collection(db, 'households', householdId, 'loads');
 
     // Subscribe to household configuration
     const unsubConfig = onSnapshot(
@@ -139,21 +216,21 @@ export default function App() {
         } else {
           // Initialize master configuration if not present
           const initialConfig: HouseholdConfig = {
-            householdId: HOUSEHOLD_ID,
+            householdId,
             weeklyAllocation: DEFAULT_WEEKLY_ALLOCATION,
             machineCapacityKg: 9,
             updatedAt: new Date().toISOString(),
-            updatedBy: currentUser.email || 'household',
+            updatedBy: currentUser.uid || 'household',
           };
           try {
             await setDoc(configDocRef, initialConfig);
           } catch (err) {
-            handleFirestoreError(err, OperationType.WRITE, `households/${HOUSEHOLD_ID}/config/master`);
+            handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/config/master`);
           }
         }
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, `households/${HOUSEHOLD_ID}/config/master`);
+        handleFirestoreError(error, OperationType.GET, `households/${householdId}/config/master`);
       }
     );
 
@@ -169,7 +246,7 @@ export default function App() {
         setIsDataLoading(false);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, `households/${HOUSEHOLD_ID}/loads`);
+        handleFirestoreError(error, OperationType.GET, `households/${householdId}/loads`);
         setIsDataLoading(false);
       }
     );
@@ -178,12 +255,12 @@ export default function App() {
       unsubConfig();
       unsubLoads();
     };
-  }, [currentUser]);
+  }, [currentUser, householdId]);
 
   // 4. Safe Auto-Generation of Missing Loads for the Active Week
   // This ensures calendar days have default planned loads without overwriting existing load statuses
   useEffect(() => {
-    if (!currentUser || !currentUser.emailVerified || isDataLoading) return;
+    if (!currentUser || !householdId || isDataLoading) return;
 
     const populateMissingWeekLoads = async () => {
       for (const dateStr of currentWeekDays) {
@@ -197,7 +274,7 @@ export default function App() {
         );
 
         if (!existsLocally) {
-          const loadDocRef = doc(db, 'households', HOUSEHOLD_ID, 'loads', docId);
+          const loadDocRef = doc(db, 'households', householdId, 'loads', docId);
           try {
             const snap = await getDoc(loadDocRef);
             if (!snap.exists()) {
@@ -222,7 +299,7 @@ export default function App() {
     };
 
     populateMissingWeekLoads();
-  }, [currentUser, isDataLoading, currentWeekDays, config.weeklyAllocation, loads]);
+  }, [currentUser, householdId, isDataLoading, currentWeekDays, config.weeklyAllocation, loads]);
 
   // Week navigation
   const isCurrentWeek = useMemo(() => {
@@ -249,23 +326,18 @@ export default function App() {
   // Status updates
   const handleUpdateStatus = useCallback(
     async (load: LaundryLoad, status: LoadStatus) => {
-      if (!currentUser) {
-        setLoads((prev) =>
-          prev.map((l) => (l.id === load.id ? { ...l, status, updatedAt: new Date().toISOString() } : l))
-        );
-        return;
-      }
-      const loadRef = doc(db, 'households', HOUSEHOLD_ID, 'loads', load.id);
+      if (!currentUser || !householdId) return;
+      const loadRef = doc(db, 'households', householdId, 'loads', load.id);
       try {
         await updateDoc(loadRef, {
           status,
           updatedAt: new Date().toISOString(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `households/${HOUSEHOLD_ID}/loads/${load.id}`);
+        handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/loads/${load.id}`);
       }
     },
-    [currentUser]
+    [currentUser, householdId]
   );
 
   // Manual Rain Delay / Postpone
@@ -276,24 +348,8 @@ export default function App() {
       reason: string,
       confirmedConflict: boolean
     ) => {
-      if (!currentUser) {
-        setLoads((prev) =>
-          prev.map((l) =>
-            l.id === load.id
-              ? {
-                  ...l,
-                  status: 'delayed',
-                  scheduledDate: newDate,
-                  delayReason: reason,
-                  isConflictApproved: confirmedConflict,
-                  updatedAt: new Date().toISOString(),
-                }
-              : l
-          )
-        );
-        return;
-      }
-      const loadRef = doc(db, 'households', HOUSEHOLD_ID, 'loads', load.id);
+      if (!currentUser || !householdId) return;
+      const loadRef = doc(db, 'households', householdId, 'loads', load.id);
       try {
         await updateDoc(loadRef, {
           status: 'delayed',
@@ -303,59 +359,46 @@ export default function App() {
           updatedAt: new Date().toISOString(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `households/${HOUSEHOLD_ID}/loads/${load.id}`);
+        handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/loads/${load.id}`);
       }
     },
-    [currentUser]
+    [currentUser, householdId]
   );
 
   // Save Note
   const handleSaveNote = useCallback(
     async (load: LaundryLoad, note: string) => {
-      if (!currentUser) {
-        setLoads((prev) =>
-          prev.map((l) => (l.id === load.id ? { ...l, notes: note, updatedAt: new Date().toISOString() } : l))
-        );
-        return;
-      }
-      const loadRef = doc(db, 'households', HOUSEHOLD_ID, 'loads', load.id);
+      if (!currentUser || !householdId) return;
+      const loadRef = doc(db, 'households', householdId, 'loads', load.id);
       try {
         await updateDoc(loadRef, {
           notes: note,
           updatedAt: new Date().toISOString(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `households/${HOUSEHOLD_ID}/loads/${load.id}`);
+        handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/loads/${load.id}`);
       }
     },
-    [currentUser]
+    [currentUser, householdId]
   );
 
   // Save Weekly Allocation & Guest Configuration
   const handleSaveSettings = useCallback(
     async (newAllocation: WeeklyAllocation, guestConfig: GuestConfig) => {
-      if (!currentUser) {
-        setConfig((prev) => ({
-          ...prev,
-          weeklyAllocation: newAllocation,
-          guestConfig,
-          updatedAt: new Date().toISOString(),
-        }));
-        return;
-      }
-      const configDocRef = doc(db, 'households', HOUSEHOLD_ID, 'config', 'master');
+      if (!currentUser || !householdId) return;
+      const configDocRef = doc(db, 'households', householdId, 'config', 'master');
       try {
         await updateDoc(configDocRef, {
           weeklyAllocation: newAllocation,
           guestConfig,
           updatedAt: new Date().toISOString(),
-          updatedBy: currentUser?.email || 'household',
+          updatedBy: currentUser.uid || 'household',
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `households/${HOUSEHOLD_ID}/config/master`);
+        handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/config/master`);
       }
     },
-    [currentUser]
+    [currentUser, householdId]
   );
 
   // Add guest load
@@ -366,6 +409,7 @@ export default function App() {
       note: string,
       confirmedConflict: boolean
     ) => {
+      if (!currentUser || !householdId) return;
       const timestamp = Date.now();
       const docId = `load_${dateStr}_Guest_${timestamp}`;
       const trimmedNote = note.trim();
@@ -382,25 +426,21 @@ export default function App() {
         updatedAt: new Date().toISOString(),
       };
 
-      if (!currentUser) {
-        setLoads((prev) => [...prev, guestLoad]);
-        return;
-      }
-
-      const loadRef = doc(db, 'households', HOUSEHOLD_ID, 'loads', docId);
+      const loadRef = doc(db, 'households', householdId, 'loads', docId);
       try {
         await setDoc(loadRef, guestLoad);
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `households/${HOUSEHOLD_ID}/loads/${docId}`);
+        handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/loads/${docId}`);
         throw err;
       }
     },
-    [currentUser]
+    [currentUser, householdId]
   );
 
   // Add extra load for a day
   const handleAddExtraLoad = useCallback(
     async (dateStr: string, assignedTo: Occupant) => {
+      if (!currentUser || !householdId) return;
       const timestamp = Date.now();
       const docId = `load_${dateStr}_${assignedTo}_${timestamp}`;
       const extraLoad: LaundryLoad = {
@@ -415,19 +455,14 @@ export default function App() {
         updatedAt: new Date().toISOString(),
       };
 
-      if (!currentUser) {
-        setLoads((prev) => [...prev, extraLoad]);
-        return;
-      }
-
-      const loadRef = doc(db, 'households', HOUSEHOLD_ID, 'loads', docId);
+      const loadRef = doc(db, 'households', householdId, 'loads', docId);
       try {
         await setDoc(loadRef, extraLoad);
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `households/${HOUSEHOLD_ID}/loads/${docId}`);
+        handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/loads/${docId}`);
       }
     },
-    [currentUser]
+    [currentUser, householdId]
   );
 
   // Derived state: today's assigned occupant
@@ -457,19 +492,16 @@ export default function App() {
   // Delete one-off schedule with confirmation
   const handleConfirmDeleteLoad = useCallback(
     async (load: LaundryLoad) => {
-      if (!currentUser) {
-        setLoads((prev) => prev.filter((l) => l.id !== load.id));
-        return;
-      }
-      const loadRef = doc(db, 'households', HOUSEHOLD_ID, 'loads', load.id);
+      if (!currentUser || !householdId) return;
+      const loadRef = doc(db, 'households', householdId, 'loads', load.id);
       try {
         await deleteDoc(loadRef);
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `households/${HOUSEHOLD_ID}/loads/${load.id}`);
+        handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/loads/${load.id}`);
         throw err;
       }
     },
-    [currentUser]
+    [currentUser, householdId]
   );
 
   // Device Notifications handling
@@ -524,7 +556,98 @@ export default function App() {
     };
   }, [runReminderCheck]);
 
-  // If Auth is loading
+  // If no Household Code is saved yet, show lightweight Join or Create Household screen
+  if (!householdId) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center px-4 py-8">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8">
+          <div className="text-center mb-6">
+            <div className="w-14 h-14 bg-sky-100 text-sky-700 rounded-2xl mx-auto flex items-center justify-center mb-3">
+              <Shirt className="w-7 h-7" />
+            </div>
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Family Laundry</h1>
+            <p className="text-xs text-slate-500 mt-1">
+              Join or Create Household • Real-time sync with no login required
+            </p>
+          </div>
+
+          {householdError && (
+            <div className="mb-4 p-3 bg-rose-50 text-rose-800 text-xs rounded-xl flex items-start gap-2 border border-rose-200">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+              <span>{householdError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleJoinHousehold} className="space-y-4">
+            <div>
+              <label htmlFor="household-code-input" className="block text-xs font-semibold text-slate-700 mb-1">
+                Household Code
+              </label>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                <input
+                  id="household-code-input"
+                  type="text"
+                  required
+                  minLength={4}
+                  maxLength={32}
+                  value={householdInput}
+                  onChange={(e) => {
+                    setHouseholdInput(e.target.value);
+                    setHouseholdError(null);
+                  }}
+                  placeholder="e.g., home-4k9x"
+                  className="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white"
+                />
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1.5 leading-snug">
+                4–32 letters, numbers, or hyphens. Every phone using the same code shares this laundry schedule.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleGenerateCode}
+              className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Shuffle className="w-3.5 h-3.5 text-sky-600" />
+              Generate Random Code
+            </button>
+
+            <button
+              type="submit"
+              className="w-full py-3 px-4 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-xl text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+            >
+              <span>Join Household</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </form>
+
+          <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-center gap-4 text-[11px] text-slate-400">
+            <a
+              href="https://github.com/AndheraYoddha/LaundryLoopPub/blob/main/PRIVACY.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-sky-600 hover:underline transition-colors"
+            >
+              Privacy Policy
+            </a>
+            <span>•</span>
+            <a
+              href="https://github.com/AndheraYoddha/LaundryLoopPub/blob/main/TERMS.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-sky-600 hover:underline transition-colors"
+            >
+              Terms & Conditions
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // If Anonymous Auth is still connecting
   if (isAuthLoading) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
@@ -534,13 +657,26 @@ export default function App() {
     );
   }
 
-  // If Not Logged In or Email Not Verified
-  if (!currentUser || !currentUser.emailVerified) {
+  // If Anonymous Auth failed to start (e.g. offline or disabled)
+  if (!currentUser) {
     return (
-      <AuthScreen
-        currentUser={currentUser}
-        onRefreshAuth={handleRefreshAuth}
-      />
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
+        <div className="w-full max-w-sm bg-white rounded-2xl border border-slate-200 p-6 text-center shadow-sm space-y-3">
+          <AlertCircle className="w-8 h-8 text-rose-500 mx-auto" />
+          <h2 className="text-base font-bold text-slate-900">Connection Error</h2>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            {authError || 'Could not start an anonymous Firebase sync session. Check your internet connection and try again.'}
+          </p>
+          <button
+            type="button"
+            onClick={ensureAnonymousSession}
+            className="w-full py-2.5 px-4 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry Connection
+          </button>
+        </div>
+      </div>
     );
   }
 
@@ -557,7 +693,6 @@ export default function App() {
         onOpenHistoryModal={() => setIsHistoryModalOpen(true)}
         onOpenGuestModal={() => setIsGuestModalOpen(true)}
         onOpenNotificationsModal={() => setIsNotificationsModalOpen(true)}
-        onSignOut={handleSignOut}
       />
 
       <main className="flex-1 max-w-xl w-full mx-auto px-4 py-4 space-y-4">
@@ -620,10 +755,12 @@ export default function App() {
 
       {isScheduleModalOpen && (
         <EditAllocationModal
+          householdId={householdId}
           currentAllocation={config.weeklyAllocation}
           currentGuestConfig={config.guestConfig}
           onClose={() => setIsScheduleModalOpen(false)}
           onSaveSettings={handleSaveSettings}
+          onSwitchHousehold={handleSwitchHousehold}
         />
       )}
 

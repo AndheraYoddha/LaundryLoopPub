@@ -6,7 +6,7 @@
 import React from 'react';
 import { Occupant, GuestConfig, getOccupantDisplayName } from '../types/laundry';
 import { formatKolkataDisplay, getTodayKolkata } from '../utils/kolkataDate';
-import { Shirt, History, Settings, LogOut, UserPlus, Bell } from 'lucide-react';
+import { Shirt, History, Settings, UserPlus, Bell } from 'lucide-react';
 
 interface HeaderProps {
   selectedFilter: Occupant | 'All';
@@ -19,7 +19,6 @@ interface HeaderProps {
   onOpenHistoryModal: () => void;
   onOpenGuestModal: () => void;
   onOpenNotificationsModal: () => void;
-  onSignOut: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -33,7 +32,6 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenHistoryModal,
   onOpenGuestModal,
   onOpenNotificationsModal,
-  onSignOut,
 }) => {
   const todayDateStr = getTodayKolkata();
   const todayDayName = formatKolkataDisplay(todayDateStr, 'dayOnly');
@@ -126,15 +124,6 @@ export const Header: React.FC<HeaderProps> = ({
               className="p-2 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs transition-colors"
             >
               <History className="w-4 h-4" />
-            </button>
-
-            <button
-              onClick={onSignOut}
-              aria-label="Sign out of household"
-              title="Sign Out"
-              className="p-2 rounded-lg bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 text-xs transition-colors"
-            >
-              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>

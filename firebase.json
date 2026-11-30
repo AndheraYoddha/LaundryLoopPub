@@ -1,6 +1,6 @@
 {
   "firestore": {
-    "databaseId": "ai-studio-familylaundrysch-db9f16f2-9b4e-44b4-9865-069afc3b794a",
+    "database": "ai-studio-familylaundrysch-db9f16f2-9b4e-44b4-9865-069afc3b794a",
     "rules": "firestore.rules",
     "edition": "ENTERPRISE",
     "dataAccessMode": "FIRESTORE_NATIVE"
