@@ -4,27 +4,45 @@
  */
 
 import React, { useState } from 'react';
-import { WeeklyAllocation, Occupant, GuestConfig, getOccupantDisplayName } from '../types/laundry';
-import { OCCUPANTS, validateWeeklyAllocation, validateGuestName } from '../utils/scheduleRules';
-import { Settings, X, AlertCircle, UserPlus, Users, Copy, Check, ArrowLeftRight, KeyRound } from 'lucide-react';
+import { HouseholdMember, WeeklyAllocation, GuestConfig } from '../types/laundry';
+import { validateWeeklyAllocation, validateGuestName } from '../utils/scheduleRules';
+import { MembersListEditor, WeeklyScheduleAssigner } from './HouseholdMembersEditor';
+import {
+  Settings,
+  X,
+  AlertCircle,
+  UserPlus,
+  Copy,
+  Check,
+  ArrowLeftRight,
+  KeyRound,
+  Calendar,
+} from 'lucide-react';
 
 interface EditAllocationModalProps {
   householdId: string;
+  currentMembers: HouseholdMember[];
   currentAllocation: WeeklyAllocation;
   currentGuestConfig?: GuestConfig;
   onClose: () => void;
-  onSaveSettings: (newAllocation: WeeklyAllocation, guestConfig: GuestConfig) => Promise<void>;
+  onSaveSettings: (
+    newMembers: HouseholdMember[],
+    newAllocation: WeeklyAllocation,
+    guestConfig: GuestConfig
+  ) => Promise<void>;
   onSwitchHousehold: () => void;
 }
 
 export const EditAllocationModal: React.FC<EditAllocationModalProps> = ({
   householdId,
+  currentMembers,
   currentAllocation,
   currentGuestConfig,
   onClose,
   onSaveSettings,
   onSwitchHousehold,
 }) => {
+  const [members, setMembers] = useState<HouseholdMember[]>(currentMembers);
   const [allocation, setAllocation] = useState<WeeklyAllocation>({ ...currentAllocation });
   const [guestEnabled, setGuestEnabled] = useState(currentGuestConfig?.enabled ?? false);
   const [guestName, setGuestName] = useState(currentGuestConfig?.displayName ?? '');
@@ -42,45 +60,44 @@ export const EditAllocationModal: React.FC<EditAllocationModalProps> = ({
     }
   };
 
-  // Day metadata starting from Monday (1) to Sunday (0)
-  const daysOrder: Array<{ dayIndex: 0 | 1 | 2 | 3 | 4 | 5 | 6; name: string }> = [
-    { dayIndex: 1, name: 'Monday' },
-    { dayIndex: 2, name: 'Tuesday' },
-    { dayIndex: 3, name: 'Wednesday' },
-    { dayIndex: 4, name: 'Thursday' },
-    { dayIndex: 5, name: 'Friday' },
-    { dayIndex: 6, name: 'Saturday' },
-    { dayIndex: 0, name: 'Sunday' },
-  ];
-
-  // Count distribution for family (Mother, Father, Me, Bedding)
-  const counts: Record<'Mother' | 'Father' | 'Me' | 'Bedding', number> = {
-    Mother: 0,
-    Father: 0,
-    Me: 0,
-    Bedding: 0,
-  };
-  (Object.values(allocation) as Array<'Mother' | 'Father' | 'Me' | 'Bedding'>).forEach((person) => {
-    if (counts[person] !== undefined) {
-      counts[person]++;
+  const handleMembersChange = (nextMembers: HouseholdMember[], removedMemberId?: string) => {
+    setMembers(nextMembers);
+    setError(null);
+    if (removedMemberId) {
+      setAllocation((prev) => {
+        const updated = { ...prev };
+        ([0, 1, 2, 3, 4, 5, 6] as const).forEach((d) => {
+          if (updated[d] === removedMemberId) {
+            updated[d] = null;
+          }
+        });
+        return updated;
+      });
     }
-  });
+  };
 
-  const allocationValidation = validateWeeklyAllocation(allocation);
-  const guestValidation = guestEnabled ? validateGuestName(guestName) : { isValid: true };
-
-  const isFormValid = allocationValidation.isValid && guestValidation.isValid;
-
-  const handleSelectDay = (dayIndex: 0 | 1 | 2 | 3 | 4 | 5 | 6, occupant: 'Mother' | 'Father' | 'Me' | 'Bedding') => {
+  const handleSelectDay = (dayIndex: 0 | 1 | 2 | 3 | 4 | 5 | 6, memberId: string | null) => {
     setAllocation((prev) => ({
       ...prev,
-      [dayIndex]: occupant,
+      [dayIndex]: memberId,
     }));
   };
+
+  const cleanedMembers = members.map((m) => ({ ...m, name: m.name.trim() }));
+  const hasBlankMemberName = cleanedMembers.some((m) => !m.name);
+  const allocationValidation = validateWeeklyAllocation(allocation, cleanedMembers);
+  const guestValidation = guestEnabled ? validateGuestName(guestName, cleanedMembers) : { isValid: true };
+
+  const isFormValid = !hasBlankMemberName && allocationValidation.isValid && guestValidation.isValid;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (hasBlankMemberName) {
+      setError('Member names cannot be blank.');
+      return;
+    }
 
     if (!allocationValidation.isValid) {
       setError(allocationValidation.error || 'Invalid schedule allocation.');
@@ -94,7 +111,7 @@ export const EditAllocationModal: React.FC<EditAllocationModalProps> = ({
 
     try {
       setIsSaving(true);
-      await onSaveSettings(allocation, {
+      await onSaveSettings(cleanedMembers, allocation, {
         enabled: guestEnabled,
         displayName: guestName.trim() || 'Guest',
       });
@@ -116,7 +133,7 @@ export const EditAllocationModal: React.FC<EditAllocationModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900">Household Settings</h2>
-              <p className="text-xs text-slate-500">Weekly allocation & optional guest profile</p>
+              <p className="text-xs text-slate-500">Members, weekly schedule & guest profile</p>
             </div>
           </div>
           <button
@@ -128,7 +145,7 @@ export const EditAllocationModal: React.FC<EditAllocationModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSave} className="mt-4 space-y-4">
+        <form onSubmit={handleSave} className="mt-4 space-y-5">
           {/* SECTION 0: Household Code & Sync */}
           <div className="p-3 bg-sky-50/80 rounded-xl border border-sky-200">
             <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -168,104 +185,37 @@ export const EditAllocationModal: React.FC<EditAllocationModalProps> = ({
               </button>
             </div>
             <p className="text-[11px] text-sky-800/80 mt-1.5 leading-snug">
-              Share this code with family members so their phones sync with this schedule automatically.
+              Share this code with household members so their phones sync with this schedule automatically.
             </p>
           </div>
 
-          {/* SECTION 1: Master Weekly Allocation */}
-          <div>
-            <div className="flex items-center gap-1.5 mb-2">
-              <Users className="w-4 h-4 text-sky-600" />
+          {/* SECTION 1: Household Members */}
+          <MembersListEditor members={members} onChangeMembers={handleMembersChange} />
+
+          {/* SECTION 2: Weekly Schedule Assignment */}
+          <div className="pt-3 border-t border-slate-200 space-y-2.5">
+            <div className="flex items-center gap-1.5">
+              <Calendar className="w-4 h-4 text-sky-600" />
               <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
                 Recurring Weekly Allocation
               </h3>
             </div>
 
-            {/* Fairness Constraint Badges */}
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 mb-3">
-              <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block mb-1.5">
-                Allocation Balance Rule (2 per person, 1 bedding)
-              </span>
-              <div className="grid grid-cols-4 gap-1.5 text-center text-xs">
-                <div
-                  className={`p-1.5 rounded-lg border font-semibold ${
-                    counts.Mother === 2
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                      : 'bg-rose-50 border-rose-300 text-rose-800'
-                  }`}
-                >
-                  Payal: {counts.Mother}/2
-                </div>
-                <div
-                  className={`p-1.5 rounded-lg border font-semibold ${
-                    counts.Father === 2
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                      : 'bg-rose-50 border-rose-300 text-rose-800'
-                  }`}
-                >
-                  Ashok: {counts.Father}/2
-                </div>
-                <div
-                  className={`p-1.5 rounded-lg border font-semibold ${
-                    counts.Me === 2
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                      : 'bg-rose-50 border-rose-300 text-rose-800'
-                  }`}
-                >
-                  Arman: {counts.Me}/2
-                </div>
-                <div
-                  className={`p-1.5 rounded-lg border font-semibold ${
-                    counts.Bedding === 1
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                      : 'bg-rose-50 border-rose-300 text-rose-800'
-                  }`}
-                >
-                  Shared Bedding: {counts.Bedding}/1
-                </div>
-              </div>
-            </div>
-
-            {/* Day Selector Rows */}
-            <div className="space-y-2">
-              {daysOrder.map(({ dayIndex, name }) => (
-                <div
-                  key={dayIndex}
-                  className="flex items-center justify-between p-2 rounded-xl border border-slate-100 bg-slate-50/60"
-                >
-                  <span className="text-xs font-semibold text-slate-800 w-24">{name}</span>
-                  <div className="flex items-center gap-1">
-                    {OCCUPANTS.map((occupant) => {
-                      const isSelected = allocation[dayIndex] === occupant;
-                      return (
-                        <button
-                          type="button"
-                          key={occupant}
-                          onClick={() => handleSelectDay(dayIndex, occupant)}
-                          className={`py-1 px-2 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'bg-sky-600 text-white shadow-2xs'
-                              : 'bg-white hover:bg-slate-200 text-slate-700 border border-slate-200'
-                          }`}
-                        >
-                          {getOccupantDisplayName(occupant)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
+            <WeeklyScheduleAssigner
+              members={members}
+              allocation={allocation}
+              onAssignDay={handleSelectDay}
+            />
 
             {!allocationValidation.isValid && (
-              <div className="p-2.5 mt-2 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl flex items-start gap-2">
+              <div className="p-2.5 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
                 <span>{allocationValidation.error}</span>
               </div>
             )}
           </div>
 
-          {/* SECTION 2: Optional Guest Profile */}
+          {/* SECTION 3: Optional Guest Profile */}
           <div className="pt-3 border-t border-slate-200">
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-1.5">
@@ -289,7 +239,7 @@ export const EditAllocationModal: React.FC<EditAllocationModalProps> = ({
             </div>
 
             <p className="text-[11px] text-slate-500 leading-snug mb-3">
-              Enable guest laundry for visitors. Guest loads are scheduled on-demand and do not take away from the family's 2-2-2-1 recurring schedule.
+              Enable guest laundry for visitors. Guest loads are scheduled on-demand alongside the household rotation.
             </p>
 
             {guestEnabled && (
@@ -302,7 +252,7 @@ export const EditAllocationModal: React.FC<EditAllocationModalProps> = ({
                   required
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
-                  placeholder="e.g., Rohan, Maya, Cousin"
+                  placeholder="e.g., Visitor, Maya, Cousin"
                   maxLength={64}
                   className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500"
                 />

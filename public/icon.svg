@@ -1,9 +1,56 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect width="64" height="64" rx="14" fill="#0284c7" />
-  <circle cx="32" cy="35" r="18" fill="#ffffff" opacity="0.15" />
-  <circle cx="32" cy="35" r="14" fill="#ffffff" opacity="0.25" />
-  <path d="M22 22h20M22 26h6" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>
-  <circle cx="32" cy="37" r="9" stroke="#ffffff" stroke-width="2.5" fill="none" stroke-dasharray="3 3"/>
-  <circle cx="32" cy="37" r="4" fill="#ffffff"/>
-  <circle cx="42" cy="24" r="2" fill="#38bdf8"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="laundryloop-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#4f46e5" />
+    </linearGradient>
+    <linearGradient id="laundryloop-drop" x1="25" y1="21" x2="39" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#e0f2fe" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded-square gradient badge -->
+  <rect x="0" y="0" width="64" height="64" rx="15" fill="url(#laundryloop-bg)" />
+
+  <!-- Subtle washing-machine drum ring -->
+  <circle cx="32" cy="32" r="18.5" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2" />
+
+  <!-- Upper clockwise loop arrow -->
+  <path
+    d="M14.91 24.92 A18.5 18.5 0 0 1 48.2 23.0"
+    stroke="#ffffff"
+    stroke-width="3.75"
+    stroke-linecap="round"
+  />
+  <path
+    d="M49.8 18.2 L50.8 26.8 L42.5 24.2 Z"
+    fill="#ffffff"
+  />
+
+  <!-- Lower clockwise loop arrow -->
+  <path
+    d="M49.09 39.08 A18.5 18.5 0 0 1 15.8 41.0"
+    stroke="#ffffff"
+    stroke-width="3.75"
+    stroke-linecap="round"
+  />
+  <path
+    d="M14.2 45.8 L13.2 37.2 L21.5 39.8 Z"
+    fill="#ffffff"
+  />
+
+  <!-- Crisp center water droplet -->
+  <path
+    d="M32 20.5 C32 20.5 39.5 29.1 39.5 34.4 C39.5 38.6 36.14 42 32 42 C27.86 42 24.5 38.6 24.5 34.4 C24.5 29.1 32 20.5 32 20.5 Z"
+    fill="url(#laundryloop-drop)"
+  />
+  <!-- Droplet highlight -->
+  <path
+    d="M28.3 33.8 C28.1 35.8 29.1 37.6 30.8 38.3"
+    stroke="#0284c7"
+    stroke-opacity="0.45"
+    stroke-width="1.6"
+    stroke-linecap="round"
+  />
 </svg>

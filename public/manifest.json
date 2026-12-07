@@ -1,7 +1,7 @@
 {
   "name": "Family Laundry",
   "short_name": "Laundry",
-  "description": "Shared weekly laundry scheduler for Payal, Ashok & Arman",
+  "description": "Shared weekly laundry scheduler for households with real-time sync",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -4,14 +4,22 @@
  */
 
 import React from 'react';
-import { Occupant, GuestConfig, getOccupantDisplayName } from '../types/laundry';
+import {
+  Occupant,
+  GuestConfig,
+  HouseholdMember,
+  getOccupantDisplayName,
+  getMemberColorClasses,
+} from '../types/laundry';
 import { formatKolkataDisplay, getTodayKolkata } from '../utils/kolkataDate';
-import { Shirt, History, Settings, UserPlus, Bell } from 'lucide-react';
+import { LaundryLoopLogo } from './LaundryLoopLogo';
+import { History, Settings, UserPlus, Bell } from 'lucide-react';
 
 interface HeaderProps {
   selectedFilter: Occupant | 'All';
   onFilterChange: (filter: Occupant | 'All') => void;
-  todayAssigned: Occupant;
+  todayAssigned: string | null;
+  members: HouseholdMember[];
   guestConfig?: GuestConfig;
   hasGuestLoads?: boolean;
   notificationsEnabled?: boolean;
@@ -25,6 +33,7 @@ export const Header: React.FC<HeaderProps> = ({
   selectedFilter,
   onFilterChange,
   todayAssigned,
+  members,
   guestConfig,
   hasGuestLoads = false,
   notificationsEnabled = false,
@@ -38,25 +47,12 @@ export const Header: React.FC<HeaderProps> = ({
   const todayFormatted = formatKolkataDisplay(todayDateStr, 'dateOnly');
   const guestDisplayName = guestConfig?.displayName || 'Guest';
 
-  const getOccupantPillClass = (occupant: Occupant) => {
-    switch (occupant) {
-      case 'Mother':
-        return 'bg-pink-100 text-pink-800 border-pink-200';
-      case 'Father':
-        return 'bg-blue-100 text-blue-800 border-blue-200';
-      case 'Me':
-        return 'bg-emerald-100 text-emerald-800 border-emerald-200';
-      case 'Bedding':
-        return 'bg-purple-100 text-purple-800 border-purple-200';
-      case 'Guest':
-        return 'bg-purple-100 text-purple-900 border-purple-300';
-    }
-  };
-
-  const filterOptions: Array<Occupant | 'All'> = ['All', 'Mother', 'Father', 'Me'];
+  const filterOptions: Array<Occupant | 'All'> = ['All', ...members.map((m) => m.id)];
   if (guestConfig?.enabled || hasGuestLoads) {
     filterOptions.push('Guest');
   }
+
+  const todayColors = getMemberColorClasses(todayAssigned, members);
 
   return (
     <header className="bg-white border-b border-slate-200 sticky top-0 z-20 shadow-xs">
@@ -64,9 +60,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Top App Bar */}
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center shadow-xs">
-              <Shirt className="w-5 h-5" />
-            </div>
+            <LaundryLoopLogo className="w-9 h-9 shadow-xs rounded-xl shrink-0" />
             <div>
               <h1 className="text-base font-bold text-slate-900 leading-tight">Family Laundry</h1>
               <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
@@ -132,8 +126,8 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="bg-slate-50 rounded-xl p-2.5 mb-3 border border-slate-200/80 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs text-slate-500 font-medium">Today's Turn:</span>
-            <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${getOccupantPillClass(todayAssigned)}`}>
-              {getOccupantDisplayName(todayAssigned, guestDisplayName)}
+            <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${todayColors.pill}`}>
+              {getOccupantDisplayName(todayAssigned, members, guestDisplayName)}
             </span>
           </div>
           <span className="text-[11px] text-slate-400">Asia/Kolkata</span>
@@ -155,7 +149,7 @@ export const Header: React.FC<HeaderProps> = ({
                     : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
                 }`}
               >
-                {filter === 'All' ? 'All Household' : getOccupantDisplayName(filter, guestDisplayName)}
+                {filter === 'All' ? 'All Household' : getOccupantDisplayName(filter, members, guestDisplayName)}
               </button>
             );
           })}

@@ -4,12 +4,13 @@
  */
 
 import React, { useState } from 'react';
-import { LaundryLoad, getOccupantDisplayName } from '../types/laundry';
+import { LaundryLoad, HouseholdMember, getOccupantDisplayName } from '../types/laundry';
 import { formatKolkataDisplay } from '../utils/kolkataDate';
 import { Trash2, AlertTriangle, X, ShieldAlert } from 'lucide-react';
 
 interface DeleteScheduleModalProps {
   load: LaundryLoad;
+  members: HouseholdMember[];
   guestDisplayName?: string;
   onClose: () => void;
   onConfirmDelete: (load: LaundryLoad) => Promise<void>;
@@ -17,6 +18,7 @@ interface DeleteScheduleModalProps {
 
 export const DeleteScheduleModal: React.FC<DeleteScheduleModalProps> = ({
   load,
+  members,
   guestDisplayName,
   onClose,
   onConfirmDelete,
@@ -24,7 +26,7 @@ export const DeleteScheduleModal: React.FC<DeleteScheduleModalProps> = ({
   const [isDeleting, setIsDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const occupantLabel = getOccupantDisplayName(load.assignedTo, guestDisplayName);
+  const occupantLabel = getOccupantDisplayName(load.assignedTo, members, guestDisplayName);
   const isGuest = load.assignedTo === 'Guest' || load.originalOwner === 'Guest';
 
   const handleDelete = async () => {

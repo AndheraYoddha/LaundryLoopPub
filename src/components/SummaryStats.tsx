@@ -4,15 +4,23 @@
  */
 
 import React from 'react';
-import { LaundryLoad, getOccupantDisplayName } from '../types/laundry';
+import { LaundryLoad, HouseholdMember, getOccupantDisplayName, isSharedOccupant } from '../types/laundry';
 import { getRelativeKolkataLabel, formatKolkataDisplay } from '../utils/kolkataDate';
 import { CalendarClock } from 'lucide-react';
 
 interface SummaryStatsProps {
   nextLoad: LaundryLoad | null;
+  members: HouseholdMember[];
+  guestDisplayName?: string;
 }
 
-export const SummaryStats: React.FC<SummaryStatsProps> = ({ nextLoad }) => {
+export const SummaryStats: React.FC<SummaryStatsProps> = ({ nextLoad, members, guestDisplayName }) => {
+  const nextLabel = nextLoad
+    ? isSharedOccupant(nextLoad.assignedTo, members)
+      ? getOccupantDisplayName(nextLoad.assignedTo, members, guestDisplayName)
+      : `${getOccupantDisplayName(nextLoad.assignedTo, members, guestDisplayName)}'s Clothes`
+    : '';
+
   return (
     <div className="mb-4">
       {nextLoad ? (
@@ -28,9 +36,7 @@ export const SummaryStats: React.FC<SummaryStatsProps> = ({ nextLoad }) => {
 
           <div className="flex items-center justify-between mt-1">
             <div>
-              <div className="text-xl font-bold tracking-tight">
-                {nextLoad.assignedTo === 'Bedding' ? 'Shared Bedding' : `${getOccupantDisplayName(nextLoad.assignedTo)}'s Clothes`}
-              </div>
+              <div className="text-xl font-bold tracking-tight">{nextLabel}</div>
               <div className="text-xs text-sky-100 mt-0.5">
                 {formatKolkataDisplay(nextLoad.scheduledDate, 'full')}
                 {nextLoad.scheduledDate !== nextLoad.originalDate && (

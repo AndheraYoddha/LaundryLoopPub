@@ -19,16 +19,15 @@ import {
   LaundryLoad,
   LoadStatus,
   Occupant,
+  HouseholdMember,
   WeeklyAllocation,
   HouseholdConfig,
   GuestConfig,
   DeviceNotificationSettings,
   InAppAlert,
+  EMPTY_WEEKLY_ALLOCATION,
 } from './types/laundry';
-import {
-  DEFAULT_WEEKLY_ALLOCATION,
-  getNextUpcomingLoad,
-} from './utils/scheduleRules';
+import { getNextUpcomingLoad } from './utils/scheduleRules';
 import {
   getTodayKolkata,
   getMondayToSundayWeek,
@@ -40,6 +39,7 @@ import {
   saveDeviceNotificationSettings,
   checkDueReminders,
   registerServiceWorker,
+  syncScheduledNativeNotifications,
 } from './utils/notifications';
 
 import { Header } from './components/Header';
@@ -48,16 +48,18 @@ import { PostponedLoadsSection } from './components/PostponedLoadsSection';
 import { WeekCalendar } from './components/WeekCalendar';
 import { RainDelayModal } from './components/RainDelayModal';
 import { EditAllocationModal } from './components/EditAllocationModal';
+import { FirstTimeSetupModal } from './components/FirstTimeSetupModal';
 import { AddGuestLoadModal } from './components/AddGuestLoadModal';
 import { LoadHistoryModal } from './components/LoadHistoryModal';
 import { NotesModal } from './components/NotesModal';
 import { DeleteScheduleModal } from './components/DeleteScheduleModal';
 import { DeviceNotificationsModal } from './components/DeviceNotificationsModal';
 import { InAppNotificationBanner } from './components/InAppNotificationBanner';
-import { Loader2, RefreshCw, Shirt, KeyRound, Shuffle, AlertCircle, ArrowRight } from 'lucide-react';
+import { LaundryLoopLogo } from './components/LaundryLoopLogo';
+import { Loader2, RefreshCw, KeyRound, Shuffle, AlertCircle, ArrowRight } from 'lucide-react';
 
 const HOUSEHOLD_STORAGE_KEY = 'laundryloop_household_id_v1';
-const HOUSEHOLD_CODE_REGEX = /^[a-zA-Z0-9-]{4,32}$/;
+const HOUSEHOLD_CODE_REGEX = /^[a-zA-Z0-9-]{10,48}$/;
 
 function getSavedHouseholdId(): string {
   if (typeof window === 'undefined') return '';
@@ -71,11 +73,31 @@ function getSavedHouseholdId(): string {
 
 function generateRandomHouseholdCode(): string {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
-  let suffix = '';
-  for (let i = 0; i < 4; i++) {
-    suffix += chars.charAt(Math.floor(Math.random() * chars.length));
+  const maxValidByte = Math.floor(256 / chars.length) * chars.length;
+  const picked: string[] = [];
+  const buf = new Uint8Array(24);
+
+  while (picked.length < 12) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length && picked.length < 12; i++) {
+      if (buf[i] < maxValidByte) {
+        picked.push(chars[buf[i] % chars.length]);
+      }
+    }
   }
-  return `home-${suffix}`;
+
+  return `home-${picked.slice(0, 4).join('')}-${picked.slice(4, 8).join('')}-${picked.slice(8, 12).join('')}`;
+}
+
+function createEmptyConfig(householdId: string): HouseholdConfig {
+  return {
+    householdId,
+    members: [],
+    weeklyAllocation: { ...EMPTY_WEEKLY_ALLOCATION },
+    setupCompleted: false,
+    machineCapacityKg: 9,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 export default function App() {
@@ -88,13 +110,11 @@ export default function App() {
   const [householdError, setHouseholdError] = useState<string | null>(null);
 
   // Household settings & loads
-  const [config, setConfig] = useState<HouseholdConfig>(() => ({
-    householdId: getSavedHouseholdId() || 'default',
-    weeklyAllocation: DEFAULT_WEEKLY_ALLOCATION,
-    machineCapacityKg: 9,
-    updatedAt: new Date().toISOString(),
-  }));
+  const [config, setConfig] = useState<HouseholdConfig>(() =>
+    createEmptyConfig(getSavedHouseholdId() || 'unassigned')
+  );
   const [loads, setLoads] = useState<LaundryLoad[]>([]);
+  const [isConfigLoading, setIsConfigLoading] = useState(true);
   const [isDataLoading, setIsDataLoading] = useState(true);
 
   // Active view states
@@ -158,7 +178,7 @@ export default function App() {
     e.preventDefault();
     const cleaned = householdInput.trim().toLowerCase();
     if (!HOUSEHOLD_CODE_REGEX.test(cleaned)) {
-      setHouseholdError('Use 4–32 letters, numbers, or hyphens (e.g., home-4k9x).');
+      setHouseholdError('Use 10–48 letters, numbers, or hyphens (e.g., home-4k9x-m2p7-q8r3).');
       return;
     }
     setHouseholdError(null);
@@ -168,12 +188,10 @@ export default function App() {
       // Continue in-memory if storage is restricted
     }
     setLoads([]);
-    setConfig({
-      householdId: cleaned,
-      weeklyAllocation: DEFAULT_WEEKLY_ALLOCATION,
-      machineCapacityKg: 9,
-      updatedAt: new Date().toISOString(),
-    });
+    setSelectedFilter('All');
+    setIsConfigLoading(true);
+    setIsDataLoading(true);
+    setConfig(createEmptyConfig(cleaned));
     setHouseholdId(cleaned);
   };
 
@@ -190,6 +208,7 @@ export default function App() {
     }
     setIsScheduleModalOpen(false);
     setLoads([]);
+    setSelectedFilter('All');
     setHouseholdInput(householdId);
     setHouseholdError(null);
     setHouseholdId('');
@@ -198,43 +217,55 @@ export default function App() {
   // 3. Firestore Realtime Listeners (Only when anonymous user and householdId are ready)
   useEffect(() => {
     if (!currentUser || !householdId) {
+      setIsConfigLoading(false);
       setIsDataLoading(false);
       return;
     }
 
+    setIsConfigLoading(true);
     setIsDataLoading(true);
 
     const configDocRef = doc(db, 'households', householdId, 'config', 'master');
     const loadsColRef = collection(db, 'households', householdId, 'loads');
 
-    // Subscribe to household configuration
     const unsubConfig = onSnapshot(
       configDocRef,
       async (snapshot) => {
         if (snapshot.exists()) {
-          setConfig(snapshot.data() as HouseholdConfig);
+          const raw = snapshot.data() as Partial<HouseholdConfig>;
+          const members = Array.isArray(raw.members) ? raw.members : [];
+          setConfig({
+            householdId: raw.householdId || householdId,
+            members,
+            weeklyAllocation: raw.weeklyAllocation || { ...EMPTY_WEEKLY_ALLOCATION },
+            setupCompleted: Boolean(raw.setupCompleted),
+            machineCapacityKg: raw.machineCapacityKg || 9,
+            guestConfig: raw.guestConfig,
+            updatedAt: raw.updatedAt || new Date().toISOString(),
+            updatedBy: raw.updatedBy,
+          });
+          setIsConfigLoading(false);
         } else {
-          // Initialize master configuration if not present
           const initialConfig: HouseholdConfig = {
-            householdId,
-            weeklyAllocation: DEFAULT_WEEKLY_ALLOCATION,
-            machineCapacityKg: 9,
-            updatedAt: new Date().toISOString(),
+            ...createEmptyConfig(householdId),
             updatedBy: currentUser.uid || 'household',
           };
           try {
             await setDoc(configDocRef, initialConfig);
+            setConfig(initialConfig);
           } catch (err) {
             handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/config/master`);
+          } finally {
+            setIsConfigLoading(false);
           }
         }
       },
       (error) => {
+        setIsConfigLoading(false);
         handleFirestoreError(error, OperationType.GET, `households/${householdId}/config/master`);
       }
     );
 
-    // Subscribe to loads collection
     const unsubLoads = onSnapshot(
       loadsColRef,
       (snapshot) => {
@@ -246,8 +277,8 @@ export default function App() {
         setIsDataLoading(false);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, `households/${householdId}/loads`);
         setIsDataLoading(false);
+        handleFirestoreError(error, OperationType.GET, `households/${householdId}/loads`);
       }
     );
 
@@ -257,20 +288,21 @@ export default function App() {
     };
   }, [currentUser, householdId]);
 
-  // 4. Safe Auto-Generation of Missing Loads for the Active Week
-  // This ensures calendar days have default planned loads without overwriting existing load statuses
+  // 4. Safe Auto-Generation of Missing Loads for Assigned Days in the Active Week
   useEffect(() => {
-    if (!currentUser || !householdId || isDataLoading) return;
+    if (!currentUser || !householdId || isDataLoading || isConfigLoading || !config.setupCompleted) return;
 
     const populateMissingWeekLoads = async () => {
       for (const dateStr of currentWeekDays) {
         const dayOfWeekIndex = getCurrentKolkataDayOfWeek(dateStr) as 0 | 1 | 2 | 3 | 4 | 5 | 6;
         const assignedPerson = config.weeklyAllocation[dayOfWeekIndex];
-        const docId = `load_${dateStr}_${assignedPerson}`;
+        if (!assignedPerson) {
+          continue; // Skip unassigned days
+        }
 
-        // Check if a load already exists in local snapshot state for this date and occupant
+        const docId = `load_${dateStr}_${assignedPerson}`;
         const existsLocally = loads.some(
-          (l) => (l.id === docId || (l.scheduledDate === dateStr && l.assignedTo === assignedPerson))
+          (l) => l.id === docId || (l.scheduledDate === dateStr && l.assignedTo === assignedPerson)
         );
 
         if (!existsLocally) {
@@ -291,7 +323,6 @@ export default function App() {
               await setDoc(loadDocRef, newLoad);
             }
           } catch (err) {
-            // Quietly catch to avoid blocking UI if another device wrote concurrently
             console.warn('Note on safe load init:', err);
           }
         }
@@ -299,7 +330,40 @@ export default function App() {
     };
 
     populateMissingWeekLoads();
-  }, [currentUser, householdId, isDataLoading, currentWeekDays, config.weeklyAllocation, loads]);
+  }, [
+    currentUser,
+    householdId,
+    isDataLoading,
+    isConfigLoading,
+    config.setupCompleted,
+    currentWeekDays,
+    config.weeklyAllocation,
+    loads,
+  ]);
+
+  // Complete First-Time Setup
+  const handleCompleteSetup = useCallback(
+    async (members: HouseholdMember[], weeklyAllocation: WeeklyAllocation) => {
+      if (!currentUser || !householdId) return;
+      const configDocRef = doc(db, 'households', householdId, 'config', 'master');
+      const nextConfig: HouseholdConfig = {
+        householdId,
+        members,
+        weeklyAllocation,
+        setupCompleted: true,
+        machineCapacityKg: 9,
+        ...(config.guestConfig ? { guestConfig: config.guestConfig } : {}),
+        updatedAt: new Date().toISOString(),
+        updatedBy: currentUser.uid || 'household',
+      };
+      try {
+        await setDoc(configDocRef, nextConfig, { merge: true });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/config/master`);
+      }
+    },
+    [currentUser, householdId, config.guestConfig]
+  );
 
   // Week navigation
   const isCurrentWeek = useMemo(() => {
@@ -382,23 +446,36 @@ export default function App() {
     [currentUser, householdId]
   );
 
-  // Save Weekly Allocation & Guest Configuration
+  // Save Members, Weekly Allocation & Guest Configuration
   const handleSaveSettings = useCallback(
-    async (newAllocation: WeeklyAllocation, guestConfig: GuestConfig) => {
+    async (
+      newMembers: HouseholdMember[],
+      newAllocation: WeeklyAllocation,
+      guestConfig: GuestConfig
+    ) => {
       if (!currentUser || !householdId) return;
       const configDocRef = doc(db, 'households', householdId, 'config', 'master');
       try {
         await updateDoc(configDocRef, {
+          members: newMembers,
           weeklyAllocation: newAllocation,
           guestConfig,
+          setupCompleted: true,
           updatedAt: new Date().toISOString(),
           updatedBy: currentUser.uid || 'household',
         });
+        if (
+          selectedFilter !== 'All' &&
+          selectedFilter !== 'Guest' &&
+          !newMembers.some((m) => m.id === selectedFilter)
+        ) {
+          setSelectedFilter('All');
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/config/master`);
       }
     },
-    [currentUser, householdId]
+    [currentUser, householdId, selectedFilter]
   );
 
   // Add guest load
@@ -440,7 +517,7 @@ export default function App() {
   // Add extra load for a day
   const handleAddExtraLoad = useCallback(
     async (dateStr: string, assignedTo: Occupant) => {
-      if (!currentUser || !householdId) return;
+      if (!currentUser || !householdId || !assignedTo) return;
       const timestamp = Date.now();
       const docId = `load_${dateStr}_${assignedTo}_${timestamp}`;
       const extraLoad: LaundryLoad = {
@@ -514,15 +591,20 @@ export default function App() {
     setInAppAlerts((prev) => prev.filter((a) => a.id !== id));
   }, []);
 
-  // Register service worker on mount to support mobile notifications (Chrome/Brave)
+  // Register service worker on mount to support mobile web notifications
   useEffect(() => {
     registerServiceWorker();
   }, []);
 
   // Periodic & visibility check for due laundry reminders on this phone
   const runReminderCheck = useCallback(async () => {
-    if (!deviceNotificationSettings.enabled) return;
-    const result = await checkDueReminders(loads, deviceNotificationSettings, config.guestConfig?.displayName);
+    if (!deviceNotificationSettings.enabled || !config.setupCompleted) return;
+    const result = await checkDueReminders(
+      loads,
+      deviceNotificationSettings,
+      config.members,
+      config.guestConfig?.displayName
+    );
     if (result.inAppAlerts.length > 0) {
       setInAppAlerts((prev) => {
         const existingTitles = new Set(prev.map((a) => a.title));
@@ -530,7 +612,7 @@ export default function App() {
         return [...prev, ...fresh];
       });
     }
-  }, [loads, deviceNotificationSettings, config.guestConfig?.displayName]);
+  }, [loads, deviceNotificationSettings, config.setupCompleted, config.members, config.guestConfig?.displayName]);
 
   useEffect(() => {
     runReminderCheck();
@@ -556,15 +638,34 @@ export default function App() {
     };
   }, [runReminderCheck]);
 
-  // If no Household Code is saved yet, show lightweight Join or Create Household screen
+  // Keep OS-level native Android scheduled notifications synced
+  useEffect(() => {
+    if (!currentUser || !householdId || !config.setupCompleted) return;
+    syncScheduledNativeNotifications(
+      loads,
+      config.weeklyAllocation,
+      config.members,
+      deviceNotificationSettings,
+      config.guestConfig?.displayName
+    );
+  }, [
+    currentUser,
+    householdId,
+    config.setupCompleted,
+    loads,
+    config.weeklyAllocation,
+    config.members,
+    config.guestConfig?.displayName,
+    deviceNotificationSettings,
+  ]);
+
+  // If no Household Code is saved yet, show Join or Create Household screen
   if (!householdId) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center px-4 py-8">
         <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8">
           <div className="text-center mb-6">
-            <div className="w-14 h-14 bg-sky-100 text-sky-700 rounded-2xl mx-auto flex items-center justify-center mb-3">
-              <Shirt className="w-7 h-7" />
-            </div>
+            <LaundryLoopLogo className="w-14 h-14 mx-auto mb-3 shadow-sm rounded-2xl" />
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Family Laundry</h1>
             <p className="text-xs text-slate-500 mt-1">
               Join or Create Household • Real-time sync with no login required
@@ -589,19 +690,19 @@ export default function App() {
                   id="household-code-input"
                   type="text"
                   required
-                  minLength={4}
-                  maxLength={32}
+                  minLength={10}
+                  maxLength={48}
                   value={householdInput}
                   onChange={(e) => {
                     setHouseholdInput(e.target.value);
                     setHouseholdError(null);
                   }}
-                  placeholder="e.g., home-4k9x"
+                  placeholder="e.g., home-4k9x-m2p7-q8r3"
                   className="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white"
                 />
               </div>
               <p className="text-[11px] text-slate-500 mt-1.5 leading-snug">
-                4–32 letters, numbers, or hyphens. Every phone using the same code shares this laundry schedule.
+                10–48 letters, numbers, or hyphens. Every phone using the same code shares this laundry schedule.
               </p>
             </div>
 
@@ -647,8 +748,8 @@ export default function App() {
     );
   }
 
-  // If Anonymous Auth is still connecting
-  if (isAuthLoading) {
+  // If Anonymous Auth or Initial Config is still loading
+  if (isAuthLoading || (currentUser && isConfigLoading)) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
         <Loader2 className="w-8 h-8 text-sky-600 animate-spin mb-3" />
@@ -657,7 +758,7 @@ export default function App() {
     );
   }
 
-  // If Anonymous Auth failed to start (e.g. offline or disabled)
+  // If Anonymous Auth failed to start
   if (!currentUser) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
@@ -680,12 +781,26 @@ export default function App() {
     );
   }
 
+  // If First-Time Setup is not yet completed for this household
+  if (!config.setupCompleted) {
+    return (
+      <FirstTimeSetupModal
+        householdId={householdId}
+        initialMembers={config.members}
+        initialAllocation={config.weeklyAllocation}
+        onCompleteSetup={handleCompleteSetup}
+        onSwitchHousehold={handleSwitchHousehold}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-100/70 text-slate-900 flex flex-col font-sans">
       <Header
         selectedFilter={selectedFilter}
         onFilterChange={setSelectedFilter}
         todayAssigned={todayAssigned}
+        members={config.members}
         guestConfig={config.guestConfig}
         hasGuestLoads={hasGuestLoads}
         notificationsEnabled={deviceNotificationSettings.enabled}
@@ -700,11 +815,16 @@ export default function App() {
         <InAppNotificationBanner alerts={inAppAlerts} onDismissAlert={handleDismissAlert} />
 
         {/* Next Upcoming Load */}
-        <SummaryStats nextLoad={nextLoad} />
+        <SummaryStats
+          nextLoad={nextLoad}
+          members={config.members}
+          guestDisplayName={guestDisplayName}
+        />
 
         {/* Fairness Protection: Postponed Loads Section */}
         <PostponedLoadsSection
           delayedLoads={delayedLoadsNeedingAttention}
+          members={config.members}
           guestDisplayName={guestDisplayName}
           weeklyAllocation={config.weeklyAllocation}
           onOpenRainDelayModal={(load) => setRescheduleLoad(load)}
@@ -721,6 +841,7 @@ export default function App() {
           onJumpToToday={handleJumpToToday}
           isCurrentWeek={isCurrentWeek}
           loads={loads}
+          members={config.members}
           weeklyAllocation={config.weeklyAllocation}
           selectedFilter={selectedFilter}
           guestDisplayName={guestDisplayName}
@@ -737,6 +858,7 @@ export default function App() {
         <RainDelayModal
           load={rescheduleLoad}
           allLoads={loads}
+          members={config.members}
           weeklyAllocation={config.weeklyAllocation}
           guestDisplayName={guestDisplayName}
           onClose={() => setRescheduleLoad(null)}
@@ -747,6 +869,7 @@ export default function App() {
       {notesLoad && (
         <NotesModal
           load={notesLoad}
+          members={config.members}
           guestDisplayName={guestDisplayName}
           onClose={() => setNotesLoad(null)}
           onSaveNote={handleSaveNote}
@@ -756,6 +879,7 @@ export default function App() {
       {isScheduleModalOpen && (
         <EditAllocationModal
           householdId={householdId}
+          currentMembers={config.members}
           currentAllocation={config.weeklyAllocation}
           currentGuestConfig={config.guestConfig}
           onClose={() => setIsScheduleModalOpen(false)}
@@ -767,6 +891,7 @@ export default function App() {
       {isHistoryModalOpen && (
         <LoadHistoryModal
           loads={loads}
+          members={config.members}
           guestDisplayName={guestDisplayName}
           onClose={() => setIsHistoryModalOpen(false)}
         />
@@ -776,6 +901,7 @@ export default function App() {
         <AddGuestLoadModal
           guestDisplayName={guestDisplayName}
           allLoads={loads}
+          members={config.members}
           weeklyAllocation={config.weeklyAllocation}
           onClose={() => setIsGuestModalOpen(false)}
           onAddGuestLoad={handleAddGuestLoad}
@@ -785,6 +911,7 @@ export default function App() {
       {deleteTargetLoad && (
         <DeleteScheduleModal
           load={deleteTargetLoad}
+          members={config.members}
           guestDisplayName={guestDisplayName}
           onClose={() => setDeleteTargetLoad(null)}
           onConfirmDelete={handleConfirmDeleteLoad}
@@ -794,6 +921,7 @@ export default function App() {
       {isNotificationsModalOpen && (
         <DeviceNotificationsModal
           currentSettings={deviceNotificationSettings}
+          members={config.members}
           guestEnabled={config.guestConfig?.enabled}
           guestDisplayName={guestDisplayName}
           onClose={() => setIsNotificationsModalOpen(false)}

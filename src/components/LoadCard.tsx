@@ -4,7 +4,13 @@
  */
 
 import React, { useState } from 'react';
-import { LaundryLoad, LoadStatus, Occupant, getOccupantDisplayName } from '../types/laundry';
+import {
+  LaundryLoad,
+  LoadStatus,
+  HouseholdMember,
+  getOccupantDisplayName,
+  getMemberColorClasses,
+} from '../types/laundry';
 import { formatKolkataDisplay } from '../utils/kolkataDate';
 import {
   Clock,
@@ -21,6 +27,7 @@ import {
 
 interface LoadCardProps {
   load: LaundryLoad;
+  members: HouseholdMember[];
   guestDisplayName?: string;
   isDeletable?: boolean;
   onUpdateStatus: (load: LaundryLoad, status: LoadStatus) => Promise<void>;
@@ -31,6 +38,7 @@ interface LoadCardProps {
 
 export const LoadCard: React.FC<LoadCardProps> = ({
   load,
+  members,
   guestDisplayName,
   isDeletable = false,
   onUpdateStatus,
@@ -40,6 +48,8 @@ export const LoadCard: React.FC<LoadCardProps> = ({
 }) => {
   const [showStatusMenu, setShowStatusMenu] = useState(false);
   const isPostponed = load.scheduledDate !== load.originalDate;
+  const occupantColors = getMemberColorClasses(load.assignedTo, members);
+  const occupantLabel = getOccupantDisplayName(load.assignedTo, members, guestDisplayName);
 
   const getStatusBadge = (status: LoadStatus) => {
     switch (status) {
@@ -82,23 +92,8 @@ export const LoadCard: React.FC<LoadCardProps> = ({
     }
   };
 
-  const getOccupantColor = (occupant: Occupant) => {
-    switch (occupant) {
-      case 'Mother':
-        return 'text-pink-700 bg-pink-50 border-pink-200';
-      case 'Father':
-        return 'text-blue-700 bg-blue-50 border-blue-200';
-      case 'Me':
-        return 'text-emerald-700 bg-emerald-50 border-emerald-200';
-      case 'Bedding':
-        return 'text-purple-700 bg-purple-50 border-purple-200';
-      case 'Guest':
-        return 'text-purple-800 bg-purple-100/80 border-purple-300 font-bold';
-    }
-  };
-
   const handleNextStatus = () => {
-    if (load.status === 'planned') onUpdateStatus(load, 'washing');
+    if (load.status === 'planned' || load.status === 'delayed') onUpdateStatus(load, 'washing');
     else if (load.status === 'washing') onUpdateStatus(load, 'drying');
     else if (load.status === 'drying') onUpdateStatus(load, 'completed');
   };
@@ -108,8 +103,8 @@ export const LoadCard: React.FC<LoadCardProps> = ({
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-2">
-            <span className={`text-xs font-bold px-2 py-0.5 rounded-md border ${getOccupantColor(load.assignedTo)}`}>
-              {getOccupantDisplayName(load.assignedTo, guestDisplayName)}
+            <span className={`text-xs font-bold px-2 py-0.5 rounded-md border ${occupantColors.badge}`}>
+              {occupantLabel}
             </span>
             {getStatusBadge(load.status)}
           </div>
@@ -126,7 +121,7 @@ export const LoadCard: React.FC<LoadCardProps> = ({
         <div className="relative">
           <button
             onClick={() => setShowStatusMenu(!showStatusMenu)}
-            aria-label={`Change status for ${getOccupantDisplayName(load.assignedTo)}`}
+            aria-label={`Change status for ${occupantLabel}`}
             className="p-1 rounded-md hover:bg-slate-100 text-slate-500 transition-colors"
           >
             <ChevronDown className="w-4 h-4" />
@@ -134,16 +129,12 @@ export const LoadCard: React.FC<LoadCardProps> = ({
 
           {showStatusMenu && (
             <div className="absolute right-0 top-7 w-40 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 text-xs">
-              {(['planned', 'washing', 'drying', 'completed', 'delayed', 'skipped'] as LoadStatus[]).map((st) => (
+              {(['planned', 'washing', 'drying', 'completed'] as LoadStatus[]).map((st) => (
                 <button
                   key={st}
                   onClick={() => {
                     setShowStatusMenu(false);
-                    if (st === 'delayed') {
-                      onOpenRainDelayModal(load);
-                    } else {
-                      onUpdateStatus(load, st);
-                    }
+                    onUpdateStatus(load, st);
                   }}
                   className={`w-full text-left px-3 py-1.5 capitalize hover:bg-slate-50 flex items-center justify-between ${
                     load.status === st ? 'font-bold text-sky-600 bg-sky-50/50' : 'text-slate-700'
@@ -155,18 +146,6 @@ export const LoadCard: React.FC<LoadCardProps> = ({
               ))}
 
               <div className="my-1 border-t border-slate-100" />
-
-              <button
-                type="button"
-                onClick={() => {
-                  setShowStatusMenu(false);
-                  onOpenRainDelayModal(load);
-                }}
-                className="w-full text-left px-3 py-1.5 text-amber-800 hover:bg-amber-50 flex items-center gap-2 font-medium cursor-pointer"
-              >
-                <CloudRain className="w-3.5 h-3.5 text-amber-600" />
-                <span>Rain Delay</span>
-              </button>
 
               <button
                 type="button"
@@ -187,7 +166,7 @@ export const LoadCard: React.FC<LoadCardProps> = ({
                     setShowStatusMenu(false);
                     onDeleteLoad(load);
                   }}
-                  aria-label={`Delete schedule for ${getOccupantDisplayName(load.assignedTo, guestDisplayName)}`}
+                  aria-label={`Delete schedule for ${occupantLabel}`}
                   className="w-full text-left px-3 py-1.5 text-rose-600 hover:bg-rose-50 flex items-center gap-2 font-medium cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5 text-rose-500" />
@@ -205,14 +184,14 @@ export const LoadCard: React.FC<LoadCardProps> = ({
         </p>
       )}
 
-      {/* Primary next-step action button */}
+      {/* Action buttons */}
       {load.status !== 'completed' && load.status !== 'skipped' && (
-        <div className="mt-3 pt-2 border-t border-slate-100">
+        <div className="mt-3 pt-2 border-t border-slate-100 flex items-center gap-1.5 flex-wrap">
           <button
             onClick={handleNextStatus}
             className="py-1.5 px-3 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
           >
-            {load.status === 'planned' && (
+            {(load.status === 'planned' || load.status === 'delayed') && (
               <>
                 <Play className="w-3 h-3" /> Start Wash
               </>
@@ -227,11 +206,24 @@ export const LoadCard: React.FC<LoadCardProps> = ({
                 <CheckCircle2 className="w-3 h-3" /> Mark Done
               </>
             )}
-            {load.status === 'delayed' && (
-              <>
-                <Play className="w-3 h-3" /> Start Wash
-              </>
-            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenRainDelayModal(load)}
+            className="py-1.5 px-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer"
+          >
+            <CloudRain className="w-3.5 h-3.5 text-amber-600" />
+            <span>Rain Delay</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onUpdateStatus(load, 'skipped')}
+            className="py-1.5 px-2.5 bg-slate-50 hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200 hover:border-rose-200 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer"
+          >
+            <XCircle className="w-3.5 h-3.5" />
+            <span>Skip</span>
           </button>
         </div>
       )}

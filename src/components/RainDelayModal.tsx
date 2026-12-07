@@ -4,14 +4,22 @@
  */
 
 import React, { useState, useMemo } from 'react';
-import { LaundryLoad, DelayReason, WeeklyAllocation, getOccupantDisplayName } from '../types/laundry';
-import { addDays, formatKolkataDisplay, parseKolkataDate, getTodayKolkata } from '../utils/kolkataDate';
+import {
+  LaundryLoad,
+  DelayReason,
+  HouseholdMember,
+  WeeklyAllocation,
+  getOccupantDisplayName,
+  isSharedOccupant,
+} from '../types/laundry';
+import { addDays, formatKolkataDisplay, getTodayKolkata } from '../utils/kolkataDate';
 import { detectRescheduleConflict } from '../utils/scheduleRules';
-import { CloudRain, AlertTriangle, Calendar, X, CheckCircle2 } from 'lucide-react';
+import { CloudRain, AlertTriangle, X, CheckCircle2 } from 'lucide-react';
 
 interface RainDelayModalProps {
   load: LaundryLoad;
   allLoads: LaundryLoad[];
+  members: HouseholdMember[];
   weeklyAllocation: WeeklyAllocation;
   guestDisplayName?: string;
   onClose: () => void;
@@ -26,6 +34,7 @@ interface RainDelayModalProps {
 export const RainDelayModal: React.FC<RainDelayModalProps> = ({
   load,
   allLoads,
+  members,
   weeklyAllocation,
   guestDisplayName,
   onClose,
@@ -44,8 +53,8 @@ export const RainDelayModal: React.FC<RainDelayModalProps> = ({
   // Compute conflict dynamically for target date
   const conflict = useMemo(() => {
     if (!newDate) return { hasConflict: false, conflictingLoads: [] };
-    return detectRescheduleConflict(load, newDate, allLoads, weeklyAllocation);
-  }, [load, newDate, allLoads, weeklyAllocation]);
+    return detectRescheduleConflict(load, newDate, allLoads, weeklyAllocation, members);
+  }, [load, newDate, allLoads, weeklyAllocation, members]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,7 +102,9 @@ export const RainDelayModal: React.FC<RainDelayModalProps> = ({
             <div>
               <h2 className="text-base font-bold text-slate-900">Postpone / Rain Delay</h2>
               <p className="text-xs text-slate-500">
-                {load.assignedTo === 'Bedding' ? 'Shared Bedding' : `${getOccupantDisplayName(load.assignedTo, guestDisplayName)}'s Load`}
+                {isSharedOccupant(load.assignedTo, members)
+                  ? getOccupantDisplayName(load.assignedTo, members, guestDisplayName)
+                  : `${getOccupantDisplayName(load.assignedTo, members, guestDisplayName)}'s Load`}
               </p>
             </div>
           </div>

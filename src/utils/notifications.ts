@@ -3,20 +3,39 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { DeviceNotificationSettings, LaundryLoad, InAppAlert, getOccupantDisplayName } from '../types/laundry';
-import { getTodayKolkata, getCurrentKolkataTime, formatKolkataDisplay } from './kolkataDate';
+import { Capacitor } from '@capacitor/core';
+import { LocalNotifications, LocalNotificationSchema } from '@capacitor/local-notifications';
+import {
+  DeviceNotificationSettings,
+  HouseholdMember,
+  LaundryLoad,
+  InAppAlert,
+  WeeklyAllocation,
+  getOccupantDisplayName,
+  isSharedOccupant,
+} from '../types/laundry';
+import {
+  getTodayKolkata,
+  getCurrentKolkataTime,
+  formatKolkataDisplay,
+  addDays,
+  getCurrentKolkataDayOfWeek,
+} from './kolkataDate';
 
 const STORAGE_SETTINGS_KEY = 'family_laundry_device_notifications_v1';
 const STORAGE_NOTIFIED_KEY = 'family_laundry_notified_loads_v1';
+const ANDROID_CHANNEL_ID = 'laundry_reminders';
+const SCHEDULED_ID_MIN = 10000;
+const SCHEDULED_ID_MAX = 19999;
+const TEST_NOTIFICATION_ID = 99999;
 
 export const DEFAULT_NOTIFICATION_SETTINGS: DeviceNotificationSettings = {
   enabled: false,
-  occupant: 'Me', // Defaults to Arman
+  occupant: '', // Unselected on a fresh device
   reminderTime: '08:00',
   notifyBedding: true,
 };
 
-// Module-level diagnostic state
 let lastNotificationError: string | null = null;
 let cachedRegistration: ServiceWorkerRegistration | null = null;
 
@@ -39,7 +58,7 @@ export function getDeviceNotificationSettings(): DeviceNotificationSettings {
     const parsed = JSON.parse(raw);
     return {
       enabled: Boolean(parsed.enabled),
-      occupant: parsed.occupant || 'Me',
+      occupant: typeof parsed.occupant === 'string' ? parsed.occupant : '',
       reminderTime: parsed.reminderTime || '08:00',
       notifyBedding: parsed.notifyBedding ?? true,
     };
@@ -60,33 +79,44 @@ export function saveDeviceNotificationSettings(settings: DeviceNotificationSetti
   }
 }
 
-/**
- * Checks if browser Notification API is available in current window
- */
 export function isBrowserNotificationSupported(): boolean {
   return typeof window !== 'undefined' && 'Notification' in window;
 }
 
-/**
- * Checks if Service Worker API is available
- */
 export function isServiceWorkerSupported(): boolean {
   return typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
 }
 
-/**
- * Gets the current browser Notification permission
- */
 export function getNotificationPermission(): NotificationPermission | 'unsupported' {
   if (!isBrowserNotificationSupported()) return 'unsupported';
   return Notification.permission;
 }
 
-/**
- * Registers the service worker to support mobile notifications in Chrome and Brave
- */
+async function ensureNativeChannel(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  if (Capacitor.getPlatform() === 'android') {
+    try {
+      await LocalNotifications.createChannel({
+        id: ANDROID_CHANNEL_ID,
+        name: 'Laundry Reminders',
+        description: 'Reminders for household laundry turns and shared laundry days',
+        importance: 4,
+        vibration: true,
+      });
+    } catch (err) {
+      console.warn('Failed to create Android notification channel:', err);
+    }
+  }
+}
+
+function mapCapacitorPermission(state: string): NotificationPermission {
+  if (state === 'granted') return 'granted';
+  if (state === 'denied') return 'denied';
+  return 'default';
+}
+
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
-  if (!isServiceWorkerSupported()) {
+  if (Capacitor.isNativePlatform() || !isServiceWorkerSupported()) {
     return null;
   }
 
@@ -102,56 +132,24 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   }
 }
 
-export interface NotificationDiagnosticStatus {
-  permission: NotificationPermission | 'unsupported';
-  swSupported: boolean;
-  swStatus: 'ready' | 'registering' | 'unregistered' | 'unsupported' | 'failed';
-  lastError: string | null;
-}
-
-/**
- * Returns comprehensive diagnostic status for notifications on this device
- */
-export async function getNotificationDiagnosticStatus(): Promise<NotificationDiagnosticStatus> {
-  const perm = getNotificationPermission();
-  const swSupported = isServiceWorkerSupported();
-
-  let swStatus: NotificationDiagnosticStatus['swStatus'] = 'unregistered';
-  if (!swSupported) {
-    swStatus = 'unsupported';
-  } else if (lastNotificationError?.startsWith('Service Worker registration error')) {
-    swStatus = 'failed';
-  } else {
+export async function requestNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
+  if (Capacitor.isNativePlatform()) {
     try {
-      const reg = cachedRegistration || (await navigator.serviceWorker.getRegistration());
-      if (reg) {
-        if (reg.active) {
-          swStatus = 'ready';
-        } else if (reg.installing || reg.waiting) {
-          swStatus = 'registering';
-        } else {
-          swStatus = 'ready';
-        }
-      } else {
-        swStatus = 'unregistered';
+      const result = await LocalNotifications.requestPermissions();
+      const mapped = mapCapacitorPermission(result.display);
+      if (mapped === 'granted') {
+        await ensureNativeChannel();
+        lastNotificationError = null;
       }
-    } catch {
-      swStatus = 'failed';
+      return mapped;
+    } catch (err) {
+      const errorMsg = (err as Error)?.message || 'Failed to request native notification permission';
+      console.warn('Error requesting native notification permission:', err);
+      lastNotificationError = errorMsg;
+      return 'denied';
     }
   }
 
-  return {
-    permission: perm,
-    swSupported,
-    swStatus,
-    lastError: lastNotificationError,
-  };
-}
-
-/**
- * Requests browser permission for notifications and ensures service worker is registered
- */
-export async function requestNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
   if (!isBrowserNotificationSupported()) {
     lastNotificationError = 'Notification API not supported on this device/browser.';
     return 'unsupported';
@@ -174,14 +172,9 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
 export interface NotificationDispatchResult {
   success: boolean;
   error?: string;
-  method?: 'service_worker' | 'standard_api';
+  method?: 'service_worker' | 'standard_api' | 'capacitor_native';
 }
 
-/**
- * Triggers a native notification using ServiceWorkerRegistration.showNotification()
- * which is required on Android Chrome/Brave, falling back to new Notification()
- * only when ServiceWorker is unavailable.
- */
 export async function sendBrowserNotification(
   title: string,
   options?: NotificationOptions
@@ -204,14 +197,10 @@ export async function sendBrowserNotification(
     ...options,
   };
 
-  // 1. First preference: ServiceWorkerRegistration.showNotification()
-  // This is the only API that works on mobile Chrome and Brave (Android),
-  // which reject `new Notification()` with "Illegal constructor".
   if (isServiceWorkerSupported()) {
     try {
       let reg = cachedRegistration;
       if (!reg) {
-        // Attempt fast getRegistration or ready
         reg = (await navigator.serviceWorker.getRegistration()) || null;
       }
       if (!reg) {
@@ -227,11 +216,9 @@ export async function sendBrowserNotification(
       const errMessage = (err as Error)?.message || String(err);
       console.warn('Service worker showNotification failed:', err);
       lastNotificationError = `Service Worker notification error: ${errMessage}`;
-      // Continue to try fallback below
     }
   }
 
-  // 2. Fallback: new Notification() for legacy/desktop browsers
   try {
     new Notification(title, notificationOptions);
     lastNotificationError = null;
@@ -244,12 +231,210 @@ export async function sendBrowserNotification(
   }
 }
 
-// In-memory fallback for environments where window.localStorage is not accessible
-const inMemoryNotifiedLog: Record<string, string> = {};
+export async function sendTestNotification(): Promise<{ success: boolean; error?: string }> {
+  const title = '🧺 Family Laundry Test';
+  const body = 'Reminders are working! You will be notified at your scheduled time.';
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      let perm = await LocalNotifications.checkPermissions();
+      if (perm.display === 'prompt' || perm.display === 'prompt-with-rationale') {
+        perm = await LocalNotifications.requestPermissions();
+      }
+      if (perm.display !== 'granted') {
+        return {
+          success: false,
+          error: 'Notification permission is denied. Please enable it in Android App Settings.',
+        };
+      }
+
+      await ensureNativeChannel();
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: TEST_NOTIFICATION_ID,
+            title,
+            body,
+            channelId: ANDROID_CHANNEL_ID,
+            schedule: {
+              at: new Date(Date.now() + 2000),
+              allowWhileIdle: true,
+            },
+          },
+        ],
+      });
+      lastNotificationError = null;
+      return { success: true };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to schedule native test notification.';
+      lastNotificationError = message;
+      return { success: false, error: message };
+    }
+  }
+
+  if (!isBrowserNotificationSupported()) {
+    return {
+      success: false,
+      error: 'Browser notifications are not supported on this device. In-app banners will still appear.',
+    };
+  }
+
+  if (Notification.permission !== 'granted') {
+    const perm = await requestNotificationPermission();
+    if (perm !== 'granted') {
+      return {
+        success: false,
+        error: 'Notification permission was denied. Enable notifications in your browser settings.',
+      };
+    }
+  }
+
+  const res = await sendBrowserNotification(title, {
+    body,
+    tag: `laundry-test-${Date.now()}`,
+  });
+  return { success: res.success, error: res.error };
+}
 
 /**
- * Retrieves the log of already notified load IDs for this device
+ * Cancels pending scheduled LaundryLoop reminders and schedules OS-level
+ * notifications on native Android for the next 14 days.
  */
+export async function syncScheduledNativeNotifications(
+  loads: LaundryLoad[],
+  weeklyAllocation: WeeklyAllocation,
+  members: HouseholdMember[],
+  settings: DeviceNotificationSettings,
+  guestDisplayName?: string
+): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+
+  try {
+    const perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== 'granted') {
+      return;
+    }
+
+    await ensureNativeChannel();
+
+    const pending = await LocalNotifications.getPending();
+    const toCancel = pending.notifications
+      .filter((n) => n.id >= SCHEDULED_ID_MIN && n.id <= SCHEDULED_ID_MAX)
+      .map((n) => ({ id: n.id }));
+
+    if (toCancel.length > 0) {
+      await LocalNotifications.cancel({ notifications: toCancel });
+    }
+
+    if (!settings.enabled || (!settings.occupant && !settings.notifyBedding)) {
+      return;
+    }
+
+    const [hhRaw, mmRaw] = (settings.reminderTime || '08:00').split(':');
+    const hh = String(Number(hhRaw) || 0).padStart(2, '0');
+    const mm = String(Number(mmRaw) || 0).padStart(2, '0');
+
+    const todayKolkata = getTodayKolkata();
+    const nowMs = Date.now();
+    const notificationsToSchedule: LocalNotificationSchema[] = [];
+    let nextId = SCHEDULED_ID_MIN;
+
+    for (let dayOffset = 0; dayOffset < 14; dayOffset++) {
+      const dateStr = addDays(todayKolkata, dayOffset);
+      const scheduledAt = new Date(`${dateStr}T${hh}:${mm}:00+05:30`);
+      if (Number.isNaN(scheduledAt.getTime()) || scheduledAt.getTime() <= nowMs + 1000) {
+        continue;
+      }
+
+      const dayLoads = loads.filter((l) => l.scheduledDate === dateStr);
+      const scheduledOwnersForDay = new Set<string>();
+
+      for (const load of dayLoads) {
+        if (load.status === 'completed' || load.status === 'skipped') {
+          scheduledOwnersForDay.add(load.assignedTo);
+          continue;
+        }
+
+        const isUsersTurn = Boolean(
+          settings.occupant &&
+            (load.assignedTo === settings.occupant || load.originalOwner === settings.occupant)
+        );
+        const isSharedTurn = isSharedOccupant(load.assignedTo, members) && settings.notifyBedding;
+
+        if (!isUsersTurn && !isSharedTurn) {
+          continue;
+        }
+
+        scheduledOwnersForDay.add(load.assignedTo);
+
+        const occupantName = getOccupantDisplayName(load.assignedTo, members, guestDisplayName);
+        const title = isSharedTurn && !isUsersTurn
+          ? `🛏️ ${occupantName}`
+          : `🧺 Laundry Due Today: ${occupantName}`;
+        const body = isSharedTurn && !isUsersTurn
+          ? `${occupantName} is scheduled for today.`
+          : `Your laundry is scheduled for ${formatKolkataDisplay(dateStr, 'short')}. Status: ${load.status}.`;
+
+        if (nextId <= SCHEDULED_ID_MAX) {
+          notificationsToSchedule.push({
+            id: nextId++,
+            title,
+            body,
+            channelId: ANDROID_CHANNEL_ID,
+            schedule: {
+              at: scheduledAt,
+              allowWhileIdle: true,
+            },
+          });
+        }
+      }
+
+      const dayOfWeek = getCurrentKolkataDayOfWeek(dateStr) as 0 | 1 | 2 | 3 | 4 | 5 | 6;
+      const baseOccupant = weeklyAllocation[dayOfWeek];
+      if (!baseOccupant) continue;
+
+      const baseDocId = `load_${dateStr}_${baseOccupant}`;
+      const baseLoadExists = loads.some(
+        (l) => l.id === baseDocId || (l.originalDate === dateStr && l.originalOwner === baseOccupant)
+      );
+
+      if (!baseLoadExists && !scheduledOwnersForDay.has(baseOccupant)) {
+        const isBaseUsersTurn = Boolean(settings.occupant && baseOccupant === settings.occupant);
+        const isBaseSharedTurn = isSharedOccupant(baseOccupant, members) && settings.notifyBedding;
+
+        if ((isBaseUsersTurn || isBaseSharedTurn) && nextId <= SCHEDULED_ID_MAX) {
+          const occupantName = getOccupantDisplayName(baseOccupant, members, guestDisplayName);
+          const title = isBaseSharedTurn && !isBaseUsersTurn
+            ? `🛏️ ${occupantName}`
+            : `🧺 Laundry Due Today: ${occupantName}`;
+          const body = isBaseSharedTurn && !isBaseUsersTurn
+            ? `${occupantName} is scheduled for today.`
+            : `Your laundry is scheduled for ${formatKolkataDisplay(dateStr, 'short')}.`;
+
+          notificationsToSchedule.push({
+            id: nextId++,
+            title,
+            body,
+            channelId: ANDROID_CHANNEL_ID,
+            schedule: {
+              at: scheduledAt,
+              allowWhileIdle: true,
+            },
+          });
+        }
+      }
+    }
+
+    if (notificationsToSchedule.length > 0) {
+      await LocalNotifications.schedule({ notifications: notificationsToSchedule });
+    }
+  } catch (err) {
+    console.warn('Failed to sync native scheduled notifications:', err);
+  }
+}
+
+const inMemoryNotifiedLog: Record<string, string> = {};
+
 function getNotifiedLog(): Record<string, string> {
   if (typeof window === 'undefined') return inMemoryNotifiedLog;
   try {
@@ -260,18 +445,12 @@ function getNotifiedLog(): Record<string, string> {
   }
 }
 
-/**
- * Checks if this load on this day has already been notified on this device
- */
 export function hasBeenNotifiedToday(loadId: string, todayKolkata: string): boolean {
   const log = getNotifiedLog();
   const key = `${todayKolkata}_${loadId}`;
   return Boolean(log[key]);
 }
 
-/**
- * Records that a load reminder was dispatched on this date
- */
 export function markNotifiedToday(loadId: string, todayKolkata: string): void {
   const key = `${todayKolkata}_${loadId}`;
   const nowIso = new Date().toISOString();
@@ -282,7 +461,6 @@ export function markNotifiedToday(loadId: string, todayKolkata: string): void {
     const log = getNotifiedLog();
     log[key] = nowIso;
 
-    // Clean up entries older than 14 days to keep storage lean
     const cutoffDate = new Date();
     cutoffDate.setDate(cutoffDate.getDate() - 14);
     const cutoffStr = cutoffDate.toISOString().slice(0, 10);
@@ -307,11 +485,11 @@ export interface CheckRemindersResult {
 
 /**
  * Evaluates active loads scheduled for today and dispatches reminders when due.
- * Checks timing, occupant assignment, bedding day, and duplicate prevention.
  */
 export async function checkDueReminders(
   loads: LaundryLoad[],
   settings: DeviceNotificationSettings,
+  members: HouseholdMember[] = [],
   guestDisplayName?: string
 ): Promise<CheckRemindersResult> {
   const result: CheckRemindersResult = {
@@ -320,38 +498,37 @@ export async function checkDueReminders(
   };
 
   if (!settings.enabled) return result;
+  if (!settings.occupant && !settings.notifyBedding) return result;
 
   const todayKolkata = getTodayKolkata();
   const currentTimeKolkata = getCurrentKolkataTime();
 
-  // If current Kolkata time is before configured reminderTime, don't trigger yet
   if (currentTimeKolkata < settings.reminderTime) {
     return result;
   }
 
-  // Active loads for today
   const todaysLoads = loads.filter((l) => l.scheduledDate === todayKolkata);
 
   for (const load of todaysLoads) {
-    // Only remind for incomplete / active loads
     if (load.status === 'completed' || load.status === 'skipped') {
       continue;
     }
 
-    const isUsersTurn = load.assignedTo === settings.occupant || load.originalOwner === settings.occupant;
-    const isBeddingTurn = load.assignedTo === 'Bedding' && settings.notifyBedding;
+    const isUsersTurn = Boolean(
+      settings.occupant &&
+        (load.assignedTo === settings.occupant || load.originalOwner === settings.occupant)
+    );
+    const isSharedTurn = isSharedOccupant(load.assignedTo, members) && settings.notifyBedding;
 
-    if (!isUsersTurn && !isBeddingTurn) {
+    if (!isUsersTurn && !isSharedTurn) {
       continue;
     }
 
-    // Duplicate check
     if (hasBeenNotifiedToday(load.id, todayKolkata)) {
       continue;
     }
 
-    // Determine notification copy
-    const occupantName = getOccupantDisplayName(load.assignedTo, guestDisplayName);
+    const occupantName = getOccupantDisplayName(load.assignedTo, members, guestDisplayName);
     let title = '';
     let message = '';
     let alertType: 'reminder' | 'bedding' = 'reminder';
@@ -360,23 +537,23 @@ export async function checkDueReminders(
       title = `🧺 Laundry Due Today: ${occupantName}`;
       message = `Your laundry is scheduled for today (${formatKolkataDisplay(todayKolkata, 'short')}). Current status: ${load.status}.`;
       alertType = 'reminder';
-    } else if (isBeddingTurn) {
-      title = `🛏️ Shared Bedding Day`;
-      message = `Household bedsheets and pillowcases are scheduled for washing today.`;
+    } else if (isSharedTurn) {
+      title = `🛏️ ${occupantName}`;
+      message = `${occupantName} is scheduled for today.`;
       alertType = 'bedding';
     }
 
-    // Attempt browser notification using registered service worker
-    const dispatchResult = await sendBrowserNotification(title, {
-      body: message,
-      tag: `laundry-${load.id}-${todayKolkata}`,
-    });
+    if (!Capacitor.isNativePlatform()) {
+      const dispatchResult = await sendBrowserNotification(title, {
+        body: message,
+        tag: `laundry-${load.id}-${todayKolkata}`,
+      });
 
-    if (dispatchResult.success) {
-      result.sentBrowserNotificationsCount++;
+      if (dispatchResult.success) {
+        result.sentBrowserNotificationsCount++;
+      }
     }
 
-    // Always create an in-app alert fallback so the user sees it even if browser notifications are blocked/denied
     result.inAppAlerts.push({
       id: `alert_${load.id}_${Date.now()}`,
       title,
@@ -385,7 +562,6 @@ export async function checkDueReminders(
       timestamp: new Date().toISOString(),
     });
 
-    // Mark as notified so it never triggers again for this load on this phone today
     markNotifiedToday(load.id, todayKolkata);
   }
 

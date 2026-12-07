@@ -37,11 +37,12 @@ To install on iPhone: tap **Share (`□↑`) → Add to Home Screen → Add**.
 ---
 
 ## ✨ Key Features
-- **2-2-2-1 Weekly Rotation:** Fair recurring schedule (2 days each for Payal, Ashok, and Arman + Sunday Shared Bedding).
+- **Custom Household Members & Flexible Rotation:** Add 1–10 household members (plus optional Shared Bedding) and assign any weekday or leave days unassigned.
+- **First-Time Setup Wizard:** New households start unassigned and guide you through adding members and picking your weekly schedule in two quick steps.
 - **One-Tap Status Progression:** Clean load cards with single primary action (`Start Wash` → `Start Drying` → `Mark Done`) and dropdown menu for Rain Delay, Notes, and deletion of one-off loads.
 - **Rain Delay Priority:** Postponed loads keep their earlier priority so skipped turns aren't forgotten.
-- **Optional Guest Loads:** Schedule extra visitor laundry without disrupting the family rotation.
-- **Per-Device Phone Reminders:** Each phone stores its own reminder time and person selection locally.
+- **Optional Guest Loads:** Schedule extra visitor laundry without disrupting the household rotation.
+- **Per-Device Phone Reminders:** Each phone stores its own reminder time and selected household member locally.
 
 ---
 

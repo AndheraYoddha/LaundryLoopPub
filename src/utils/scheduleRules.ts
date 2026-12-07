@@ -3,73 +3,66 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Occupant, WeeklyAllocation, LaundryLoad, RescheduleConflict, getOccupantDisplayName } from '../types/laundry';
+import {
+  HouseholdMember,
+  WeeklyAllocation,
+  LaundryLoad,
+  RescheduleConflict,
+  getOccupantDisplayName,
+} from '../types/laundry';
 import { getCurrentKolkataDayOfWeek, parseKolkataDate } from './kolkataDate';
 
-export const DEFAULT_WEEKLY_ALLOCATION: WeeklyAllocation = {
-  1: 'Mother',  // Monday
-  2: 'Father',  // Tuesday
-  3: 'Me',      // Wednesday
-  4: 'Mother',  // Thursday
-  5: 'Father',  // Friday
-  6: 'Me',      // Saturday
-  0: 'Bedding', // Sunday
-};
+/**
+ * Generates a Firestore-safe, unique member ID from a member display name.
+ */
+export function createMemberId(name: string, existingMembers: HouseholdMember[]): string {
+  const baseSlug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 24);
 
-export const OCCUPANTS: Array<'Mother' | 'Father' | 'Me' | 'Bedding'> = [
-  'Mother',
-  'Father',
-  'Me',
-  'Bedding',
-];
+  const safeBase = !baseSlug || baseSlug === 'guest' || baseSlug === 'unassigned' ? 'member' : baseSlug;
+  const existingIds = new Set(existingMembers.map((m) => m.id.toLowerCase()));
+
+  if (!existingIds.has(safeBase)) {
+    return safeBase;
+  }
+
+  let counter = 2;
+  while (existingIds.has(`${safeBase}_${counter}`)) {
+    counter++;
+  }
+  return `${safeBase}_${counter}`;
+}
 
 /**
- * Validates that the weekly allocation contains:
- * - Exactly 2 days for Mother
- * - Exactly 2 days for Father
- * - Exactly 2 days for Me
- * - Exactly 1 day for Bedding
+ * Validates that the household has at least one member and every assigned weekday
+ * maps to a valid member ID (null means unassigned and is always allowed).
  */
-export function validateWeeklyAllocation(allocation: WeeklyAllocation): { isValid: boolean; error?: string } {
-  const counts: Record<'Mother' | 'Father' | 'Me' | 'Bedding', number> = {
-    Mother: 0,
-    Father: 0,
-    Me: 0,
-    Bedding: 0,
-  };
+export function validateWeeklyAllocation(
+  allocation: WeeklyAllocation,
+  members: HouseholdMember[]
+): { isValid: boolean; error?: string } {
+  if (!members || members.length < 1) {
+    return {
+      isValid: false,
+      error: 'Add at least 1 household member before saving the schedule.',
+    };
+  }
 
+  const validMemberIds = new Set(members.map((m) => m.id));
   const days = [0, 1, 2, 3, 4, 5, 6] as const;
-  for (const day of days) {
-    const person = allocation[day];
-    if (!person || !counts.hasOwnProperty(person)) {
-      return { isValid: false, error: `Invalid assignee for day ${day}` };
-    }
-    counts[person]++;
-  }
 
-  if (counts.Mother !== 2) {
-    return {
-      isValid: false,
-      error: `Payal must have exactly 2 allocated days per week (currently ${counts.Mother}).`,
-    };
-  }
-  if (counts.Father !== 2) {
-    return {
-      isValid: false,
-      error: `Ashok must have exactly 2 allocated days per week (currently ${counts.Father}).`,
-    };
-  }
-  if (counts.Me !== 2) {
-    return {
-      isValid: false,
-      error: `Arman must have exactly 2 allocated days per week (currently ${counts.Me}).`,
-    };
-  }
-  if (counts.Bedding !== 1) {
-    return {
-      isValid: false,
-      error: `Shared Bedding must have exactly 1 allocated day per week (currently ${counts.Bedding}).`,
-    };
+  for (const day of days) {
+    const assignee = allocation[day];
+    if (assignee !== null && !validMemberIds.has(assignee)) {
+      return {
+        isValid: false,
+        error: `Assigned member for day ${day} no longer exists. Reassign or set to Unassigned.`,
+      };
+    }
   }
 
   return { isValid: true };
@@ -78,30 +71,29 @@ export function validateWeeklyAllocation(allocation: WeeklyAllocation): { isVali
 /**
  * Validates the optional guest display name:
  * - Must not be blank
- * - Must not duplicate an existing occupant's display name or identifier
+ * - Must not duplicate an existing household member's name or reserved terms
  * - Max length 64 chars
  */
-export function validateGuestName(name: string): { isValid: boolean; error?: string } {
+export function validateGuestName(
+  name: string,
+  members: HouseholdMember[] = []
+): { isValid: boolean; error?: string } {
   const trimmed = name.trim();
   if (!trimmed) {
     return { isValid: false, error: "Guest's display name cannot be blank." };
   }
   const lower = trimmed.toLowerCase();
-  const existingNames = [
-    'payal',
-    'ashok',
-    'arman',
-    'shared bedding',
-    'mother',
-    'father',
-    'me',
-    'bedding',
-    'guest',
-  ];
-  if (existingNames.includes(lower)) {
+
+  const existingNames = new Set<string>(['guest', 'unassigned']);
+  for (const m of members) {
+    existingNames.add(m.name.trim().toLowerCase());
+    existingNames.add(m.id.trim().toLowerCase());
+  }
+
+  if (existingNames.has(lower)) {
     return {
       isValid: false,
-      error: `Guest name cannot duplicate existing occupant "${trimmed}".`,
+      error: `Guest name cannot duplicate existing member "${trimmed}".`,
     };
   }
   if (trimmed.length > 64) {
@@ -111,13 +103,15 @@ export function validateGuestName(name: string): { isValid: boolean; error?: str
 }
 
 /**
- * Checks for conflicts when rescheduling a load to a target date.
+ * Checks for conflicts when rescheduling or scheduling a load on a target date.
+ * Unassigned days (null) do not trigger an owner conflict.
  */
 export function detectRescheduleConflict(
   loadToReschedule: LaundryLoad,
   targetDate: string,
   existingLoads: LaundryLoad[],
-  allocation: WeeklyAllocation
+  allocation: WeeklyAllocation,
+  members: HouseholdMember[] = []
 ): RescheduleConflict {
   const targetDayOfWeek = getCurrentKolkataDayOfWeek(targetDate) as 0 | 1 | 2 | 3 | 4 | 5 | 6;
   const normallyAssigned = allocation[targetDayOfWeek];
@@ -130,12 +124,13 @@ export function detectRescheduleConflict(
       load.status !== 'skipped'
   );
 
-  const isDifferentPersonDay = normallyAssigned !== loadToReschedule.originalOwner;
+  const isDifferentPersonDay =
+    normallyAssigned !== null && normallyAssigned !== loadToReschedule.originalOwner;
   const hasExistingLoads = activeLoadsOnTargetDate.length > 0;
 
   if (isDifferentPersonDay || hasExistingLoads) {
     let message = '';
-    const assignedDisplayName = getOccupantDisplayName(normallyAssigned);
+    const assignedDisplayName = getOccupantDisplayName(normallyAssigned, members);
     if (isDifferentPersonDay && hasExistingLoads) {
       message = `${targetDate} is ${assignedDisplayName}'s allocated day and already has ${activeLoadsOnTargetDate.length} active load(s). Household confirmation required.`;
     } else if (isDifferentPersonDay) {
@@ -212,10 +207,8 @@ export function calculateLaundryStats(loads: LaundryLoad[]): LaundryStats {
 /**
  * Fairness prioritization:
  * Postponed loads retain original priority!
- * Compares two loads by their original scheduled date first, then by priority.
  */
 export function compareLoadsPriority(a: LaundryLoad, b: LaundryLoad): number {
-  // If one is delayed and still pending, it retains its original priority!
   const aDate = parseKolkataDate(a.originalDate).getTime();
   const bDate = parseKolkataDate(b.originalDate).getTime();
 
@@ -229,14 +222,12 @@ export function compareLoadsPriority(a: LaundryLoad, b: LaundryLoad): number {
  * Finds the next upcoming laundry session
  */
 export function getNextUpcomingLoad(loads: LaundryLoad[], todayKolkata: string): LaundryLoad | null {
-  // Filter loads that are not completed or skipped
   const pendingLoads = loads.filter(
     (load) => load.status === 'planned' || load.status === 'delayed' || load.status === 'washing' || load.status === 'drying'
   );
 
   if (pendingLoads.length === 0) return null;
 
-  // First priority: any active or postponed load scheduled today or earlier
   const urgentOrToday = pendingLoads
     .filter((l) => l.scheduledDate <= todayKolkata)
     .sort(compareLoadsPriority);
@@ -245,7 +236,6 @@ export function getNextUpcomingLoad(loads: LaundryLoad[], todayKolkata: string):
     return urgentOrToday[0];
   }
 
-  // Next: upcoming in the future, sorted by scheduled date then priority
   const future = pendingLoads
     .filter((l) => l.scheduledDate > todayKolkata)
     .sort((a, b) => parseKolkataDate(a.scheduledDate).getTime() - parseKolkataDate(b.scheduledDate).getTime());
@@ -254,30 +244,23 @@ export function getNextUpcomingLoad(loads: LaundryLoad[], todayKolkata: string):
 }
 
 /**
- * Determines whether a load is a manually added one-off schedule that can be deleted
- * (such as guest loads, extra wash loads, or manual one-offs).
- * The recurring base weekly allocation slots (load_YYYY-MM-DD_Occupant) are protected,
- * ensuring the recurring 2-2-2-1 household allocation is never accidentally deleted.
+ * Determines whether a load is a manually added one-off schedule that can be deleted.
+ * Recurring base weekly allocation slots (load_YYYY-MM-DD_<memberId>) matching the current
+ * weekly allocation are protected from accidental deletion.
  */
 export function isDeletableSchedule(load: LaundryLoad, weeklyAllocation: WeeklyAllocation): boolean {
-  // 1. Guest loads are one-off manual schedules
   if (load.assignedTo === 'Guest' || load.originalOwner === 'Guest') {
     return true;
   }
-  // 2. Extra loads created with timestamp in ID or marked as extra wash
-  if (load.id.includes('_Guest_') || load.id.split('_').length >= 4) {
+  if (load.id.includes('_Guest_') || /_\d{10,}$/.test(load.id)) {
     return true;
   }
   if (load.notes === 'Extra wash load') {
     return true;
   }
-  // 3. Demo guest loads
-  if (load.id.includes('demo_') && load.id.includes('Guest')) {
-    return true;
-  }
-  // 4. Any load where assigned occupant differs from the day's standard recurring allocation
   const dayIndex = getCurrentKolkataDayOfWeek(load.scheduledDate) as 0 | 1 | 2 | 3 | 4 | 5 | 6;
-  if (weeklyAllocation[dayIndex] !== load.assignedTo) {
+  const allocated = weeklyAllocation[dayIndex];
+  if (allocated === null || allocated !== load.assignedTo) {
     return true;
   }
   return false;

@@ -4,28 +4,40 @@
  */
 
 import React, { useState } from 'react';
-import { LaundryLoad, Occupant, getOccupantDisplayName } from '../types/laundry';
+import {
+  LaundryLoad,
+  Occupant,
+  HouseholdMember,
+  getOccupantDisplayName,
+  isSharedOccupant,
+} from '../types/laundry';
 import { formatKolkataDisplay } from '../utils/kolkataDate';
-import { History, X, CheckCircle2, AlertCircle, CloudRain, Filter } from 'lucide-react';
+import { History, X, CloudRain } from 'lucide-react';
 
 interface LoadHistoryModalProps {
   loads: LaundryLoad[];
+  members: HouseholdMember[];
   guestDisplayName?: string;
   onClose: () => void;
 }
 
 export const LoadHistoryModal: React.FC<LoadHistoryModalProps> = ({
   loads,
+  members,
   guestDisplayName,
   onClose,
 }) => {
   const [filterOccupant, setFilterOccupant] = useState<Occupant | 'All'>('All');
   const [filterType, setFilterType] = useState<'all' | 'completed' | 'delayed' | 'skipped'>('all');
 
-  const hasGuestHistory = loads.some((l) => l.assignedTo === 'Guest' || l.originalOwner === 'Guest') || Boolean(guestDisplayName);
-  const occupantOptions: (Occupant | 'All')[] = hasGuestHistory
-    ? ['All', 'Mother', 'Father', 'Me', 'Bedding', 'Guest']
-    : ['All', 'Mother', 'Father', 'Me', 'Bedding'];
+  const hasGuestHistory =
+    loads.some((l) => l.assignedTo === 'Guest' || l.originalOwner === 'Guest') ||
+    Boolean(guestDisplayName);
+
+  const occupantOptions: Array<Occupant | 'All'> = ['All', ...members.map((m) => m.id)];
+  if (hasGuestHistory) {
+    occupantOptions.push('Guest');
+  }
 
   const historyLoads = loads
     .filter((l) => {
@@ -87,13 +99,13 @@ export const LoadHistoryModal: React.FC<LoadHistoryModalProps> = ({
               <button
                 key={occ}
                 onClick={() => setFilterOccupant(occ)}
-                className={`py-1 px-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                className={`py-1 px-2.5 rounded-lg font-medium whitespace-nowrap transition-colors cursor-pointer ${
                   filterOccupant === occ
                     ? 'bg-sky-600 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
-                {occ === 'All' ? 'All' : getOccupantDisplayName(occ, guestDisplayName)}
+                {occ === 'All' ? 'All' : getOccupantDisplayName(occ, members, guestDisplayName)}
               </button>
             ))}
           </div>
@@ -102,51 +114,56 @@ export const LoadHistoryModal: React.FC<LoadHistoryModalProps> = ({
         {/* History List */}
         <div className="flex-1 overflow-y-auto py-3 space-y-2.5">
           {historyLoads.length > 0 ? (
-            historyLoads.map((load) => (
-              <div
-                key={load.id}
-                className="p-3 rounded-xl border border-slate-200/90 bg-slate-50/50 space-y-1"
-              >
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-slate-900">
-                    {load.assignedTo === 'Bedding' ? 'Shared Bedding' : `${getOccupantDisplayName(load.assignedTo, guestDisplayName)}'s Load`}
-                  </span>
-                  <span
-                    className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                      load.status === 'completed'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : load.status === 'delayed'
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-rose-100 text-rose-800'
-                    }`}
-                  >
-                    {load.status}
-                  </span>
-                </div>
+            historyLoads.map((load) => {
+              const displayName = getOccupantDisplayName(load.assignedTo, members, guestDisplayName);
+              const label = isSharedOccupant(load.assignedTo, members)
+                ? displayName
+                : `${displayName}'s Load`;
 
-                <div className="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
-                  <span>Scheduled: {formatKolkataDisplay(load.scheduledDate, 'short')}</span>
-                  {load.scheduledDate !== load.originalDate && (
-                    <span className="text-amber-800 font-medium">
-                      (Originally: {formatKolkataDisplay(load.originalDate, 'short')})
+              return (
+                <div
+                  key={load.id}
+                  className="p-3 rounded-xl border border-slate-200/90 bg-slate-50/50 space-y-1"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-slate-900">{label}</span>
+                    <span
+                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                        load.status === 'completed'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : load.status === 'delayed'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-rose-100 text-rose-800'
+                      }`}
+                    >
+                      {load.status}
                     </span>
+                  </div>
+
+                  <div className="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
+                    <span>Scheduled: {formatKolkataDisplay(load.scheduledDate, 'short')}</span>
+                    {load.scheduledDate !== load.originalDate && (
+                      <span className="text-amber-800 font-medium">
+                        (Originally: {formatKolkataDisplay(load.originalDate, 'short')})
+                      </span>
+                    )}
+                  </div>
+
+                  {load.delayReason && (
+                    <div className="text-xs text-amber-900 bg-amber-50/80 p-1.5 rounded-lg border border-amber-200 flex items-center gap-1.5">
+                      <CloudRain className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>Reason: {load.delayReason}</span>
+                    </div>
+                  )}
+
+                  {load.notes && (
+                    <p className="text-xs text-slate-600 italic bg-white p-2 rounded-lg border border-slate-100">
+                      "{load.notes}"
+                    </p>
                   )}
                 </div>
-
-                {load.delayReason && (
-                  <div className="text-xs text-amber-900 bg-amber-50/80 p-1.5 rounded-lg border border-amber-200 flex items-center gap-1.5">
-                    <CloudRain className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    <span>Reason: {load.delayReason}</span>
-                  </div>
-                )}
-
-                {load.notes && (
-                  <p className="text-xs text-slate-600 italic bg-white p-2 rounded-lg border border-slate-100">
-                    "{load.notes}"
-                  </p>
-                )}
-              </div>
-            ))
+              );
+            })
           ) : (
             <div className="text-center py-8 text-xs text-slate-400">
               No historical records match the selected filter.

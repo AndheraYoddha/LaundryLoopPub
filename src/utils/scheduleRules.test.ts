@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DEFAULT_WEEKLY_ALLOCATION,
+  createMemberId,
   validateWeeklyAllocation,
   detectRescheduleConflict,
   calculateLaundryStats,
@@ -15,98 +15,137 @@ import {
   validateGuestName,
   isDeletableSchedule,
 } from './scheduleRules';
-import { WeeklyAllocation, LaundryLoad } from '../types/laundry';
+import {
+  HouseholdMember,
+  WeeklyAllocation,
+  LaundryLoad,
+  EMPTY_WEEKLY_ALLOCATION,
+} from '../types/laundry';
 
-test('validateWeeklyAllocation accepts default 2 Mother, 2 Father, 2 Me, 1 Bedding', () => {
-  const result = validateWeeklyAllocation(DEFAULT_WEEKLY_ALLOCATION);
+const SAMPLE_MEMBERS: HouseholdMember[] = [
+  { id: 'member_a', name: 'Member A', color: 'sky' },
+  { id: 'member_b', name: 'Member B', color: 'emerald' },
+  { id: 'shared_bedding', name: 'Shared Bedding', color: 'violet', isShared: true },
+];
+
+const SAMPLE_ALLOCATION: WeeklyAllocation = {
+  1: 'member_a',       // Monday
+  2: 'member_b',       // Tuesday
+  3: 'member_a',       // Wednesday
+  4: null,             // Thursday (Unassigned)
+  5: 'member_b',       // Friday
+  6: null,             // Saturday (Unassigned)
+  0: 'shared_bedding', // Sunday
+};
+
+test('createMemberId generates safe unique Firestore IDs', () => {
+  const id1 = createMemberId('Member A', []);
+  assert.equal(id1, 'member_a');
+
+  const id2 = createMemberId('Member A', [{ id: 'member_a', name: 'Member A', color: 'sky' }]);
+  assert.equal(id2, 'member_a_2');
+
+  const reserved = createMemberId('Guest', []);
+  assert.equal(reserved, 'member');
+});
+
+test('validateWeeklyAllocation accepts valid custom members and unassigned null days', () => {
+  const result = validateWeeklyAllocation(SAMPLE_ALLOCATION, SAMPLE_MEMBERS);
   assert.equal(result.isValid, true);
-  assert.equal(result.error, undefined);
+
+  const allUnassigned = validateWeeklyAllocation(EMPTY_WEEKLY_ALLOCATION, SAMPLE_MEMBERS);
+  assert.equal(allUnassigned.isValid, true);
 });
 
-test('validateWeeklyAllocation rejects invalid distribution', () => {
-  // 3 Mother, 1 Father, 2 Me, 1 Bedding
-  const invalidAllocation: WeeklyAllocation = {
-    1: 'Mother',
-    2: 'Mother',
-    3: 'Me',
-    4: 'Mother',
-    5: 'Father',
-    6: 'Me',
-    0: 'Bedding',
-  };
-  const result = validateWeeklyAllocation(invalidAllocation);
-  assert.equal(result.isValid, false);
-  assert.match(result.error || '', /Payal must have exactly 2 allocated days/);
-});
+test('validateWeeklyAllocation rejects empty member list or unknown member ID', () => {
+  const noMembers = validateWeeklyAllocation(EMPTY_WEEKLY_ALLOCATION, []);
+  assert.equal(noMembers.isValid, false);
 
-test('validateWeeklyAllocation rejects missing bedding day', () => {
-  const noBedding: WeeklyAllocation = {
-    1: 'Mother',
-    2: 'Father',
-    3: 'Me',
-    4: 'Mother',
-    5: 'Father',
-    6: 'Me',
-    0: 'Father',
-  };
-  const result = validateWeeklyAllocation(noBedding);
-  assert.equal(result.isValid, false);
-  assert.ok(result.error && (result.error.includes('Ashok') || result.error.includes('Shared Bedding')));
+  const badAlloc: WeeklyAllocation = { ...EMPTY_WEEKLY_ALLOCATION, 1: 'ghost_id' };
+  const unknownMember = validateWeeklyAllocation(badAlloc, SAMPLE_MEMBERS);
+  assert.equal(unknownMember.isValid, false);
 });
 
 test('detectRescheduleConflict flags conflict when moving onto another member day', () => {
-  const motherLoad: LaundryLoad = {
-    id: 'load_2026-10-19',
-    scheduledDate: '2026-10-19', // Monday (Mother)
+  const memberALoad: LaundryLoad = {
+    id: 'load_2026-10-19_member_a',
+    scheduledDate: '2026-10-19', // Monday (Member A)
     originalDate: '2026-10-19',
-    assignedTo: 'Mother',
-    originalOwner: 'Mother',
+    assignedTo: 'member_a',
+    originalOwner: 'member_a',
     status: 'planned',
     createdAt: '2026-10-19T00:00:00Z',
     updatedAt: '2026-10-19T00:00:00Z',
   };
 
-  // Move to Tuesday (2026-10-20), which is normally allocated to Father (Ashok)
+  // Move to Tuesday (2026-10-20), allocated to Member B
   const conflict = detectRescheduleConflict(
-    motherLoad,
+    memberALoad,
     '2026-10-20',
     [],
-    DEFAULT_WEEKLY_ALLOCATION
+    SAMPLE_ALLOCATION,
+    SAMPLE_MEMBERS
   );
 
   assert.equal(conflict.hasConflict, true);
-  assert.equal(conflict.assignedPersonForDate, 'Father');
-  assert.match(conflict.message || '', /allocated to Ashok/);
+  assert.equal(conflict.assignedPersonForDate, 'member_b');
+  assert.match(conflict.message || '', /allocated to Member B/);
+});
+
+test('detectRescheduleConflict allows moving to an unassigned day with no other active loads', () => {
+  const memberALoad: LaundryLoad = {
+    id: 'load_2026-10-19_member_a',
+    scheduledDate: '2026-10-19',
+    originalDate: '2026-10-19',
+    assignedTo: 'member_a',
+    originalOwner: 'member_a',
+    status: 'planned',
+    createdAt: '2026-10-19T00:00:00Z',
+    updatedAt: '2026-10-19T00:00:00Z',
+  };
+
+  // Move to Thursday (2026-10-22), which is null (Unassigned) in SAMPLE_ALLOCATION
+  const conflict = detectRescheduleConflict(
+    memberALoad,
+    '2026-10-22',
+    [],
+    SAMPLE_ALLOCATION,
+    SAMPLE_MEMBERS
+  );
+
+  assert.equal(conflict.hasConflict, false);
+  assert.equal(conflict.assignedPersonForDate, null);
 });
 
 test('detectRescheduleConflict flags conflict when existing load is already present', () => {
-  const meLoad: LaundryLoad = {
-    id: 'load_2026-10-21',
-    scheduledDate: '2026-10-21', // Wednesday
+  const memberALoad: LaundryLoad = {
+    id: 'load_2026-10-21_member_a',
+    scheduledDate: '2026-10-21',
     originalDate: '2026-10-21',
-    assignedTo: 'Me',
-    originalOwner: 'Me',
+    assignedTo: 'member_a',
+    originalOwner: 'member_a',
     status: 'planned',
     createdAt: '2026-10-21T00:00:00Z',
     updatedAt: '2026-10-21T00:00:00Z',
   };
 
-  const existingFatherLoad: LaundryLoad = {
-    id: 'load_2026-10-23',
-    scheduledDate: '2026-10-23', // Friday
+  const existingMemberBLoad: LaundryLoad = {
+    id: 'load_2026-10-23_member_b',
+    scheduledDate: '2026-10-23',
     originalDate: '2026-10-23',
-    assignedTo: 'Father',
-    originalOwner: 'Father',
+    assignedTo: 'member_b',
+    originalOwner: 'member_b',
     status: 'planned',
     createdAt: '2026-10-23T00:00:00Z',
     updatedAt: '2026-10-23T00:00:00Z',
   };
 
   const conflict = detectRescheduleConflict(
-    meLoad,
+    memberALoad,
     '2026-10-23',
-    [existingFatherLoad],
-    DEFAULT_WEEKLY_ALLOCATION
+    [existingMemberBLoad],
+    SAMPLE_ALLOCATION,
+    SAMPLE_MEMBERS
   );
 
   assert.equal(conflict.hasConflict, true);
@@ -119,8 +158,8 @@ test('calculateLaundryStats accurately tallies statuses', () => {
       id: '1',
       scheduledDate: '2026-10-20',
       originalDate: '2026-10-20',
-      assignedTo: 'Mother',
-      originalOwner: 'Mother',
+      assignedTo: 'member_a',
+      originalOwner: 'member_a',
       status: 'planned',
       createdAt: '',
       updatedAt: '',
@@ -129,8 +168,8 @@ test('calculateLaundryStats accurately tallies statuses', () => {
       id: '2',
       scheduledDate: '2026-10-21',
       originalDate: '2026-10-21',
-      assignedTo: 'Father',
-      originalOwner: 'Father',
+      assignedTo: 'member_b',
+      originalOwner: 'member_b',
       status: 'washing',
       createdAt: '',
       updatedAt: '',
@@ -139,8 +178,8 @@ test('calculateLaundryStats accurately tallies statuses', () => {
       id: '3',
       scheduledDate: '2026-10-22',
       originalDate: '2026-10-20',
-      assignedTo: 'Mother',
-      originalOwner: 'Mother',
+      assignedTo: 'member_a',
+      originalOwner: 'member_a',
       status: 'delayed',
       createdAt: '',
       updatedAt: '',
@@ -149,8 +188,8 @@ test('calculateLaundryStats accurately tallies statuses', () => {
       id: '4',
       scheduledDate: '2026-10-18',
       originalDate: '2026-10-18',
-      assignedTo: 'Bedding',
-      originalOwner: 'Bedding',
+      assignedTo: 'shared_bedding',
+      originalOwner: 'shared_bedding',
       status: 'completed',
       createdAt: '',
       updatedAt: '',
@@ -159,8 +198,8 @@ test('calculateLaundryStats accurately tallies statuses', () => {
       id: '5',
       scheduledDate: '2026-10-17',
       originalDate: '2026-10-17',
-      assignedTo: 'Me',
-      originalOwner: 'Me',
+      assignedTo: 'member_b',
+      originalOwner: 'member_b',
       status: 'skipped',
       createdAt: '',
       updatedAt: '',
@@ -179,10 +218,10 @@ test('calculateLaundryStats accurately tallies statuses', () => {
 test('fairness rule: compareLoadsPriority respects original date priority for postponed loads', () => {
   const postponedOldLoad: LaundryLoad = {
     id: 'old',
-    scheduledDate: '2026-10-24', // postponed to Saturday
-    originalDate: '2026-10-20',  // original Tuesday
-    assignedTo: 'Father',
-    originalOwner: 'Father',
+    scheduledDate: '2026-10-24',
+    originalDate: '2026-10-20',
+    assignedTo: 'member_b',
+    originalOwner: 'member_b',
     status: 'delayed',
     createdAt: '',
     updatedAt: '',
@@ -192,14 +231,13 @@ test('fairness rule: compareLoadsPriority respects original date priority for po
     id: 'newer',
     scheduledDate: '2026-10-22',
     originalDate: '2026-10-22',
-    assignedTo: 'Me',
-    originalOwner: 'Me',
+    assignedTo: 'member_a',
+    originalOwner: 'member_a',
     status: 'planned',
     createdAt: '',
     updatedAt: '',
   };
 
-  // Even though postponedOldLoad has scheduledDate on Oct 24, its originalDate is Oct 20 (earlier than Oct 22)
   const priority = compareLoadsPriority(postponedOldLoad, newerPlannedLoad);
   assert.ok(priority < 0, 'Postponed load should hold higher priority due to earlier original date');
 });
@@ -210,8 +248,8 @@ test('getNextUpcomingLoad identifies urgent today load or next future load', () 
       id: 'past',
       scheduledDate: '2026-10-10',
       originalDate: '2026-10-10',
-      assignedTo: 'Mother',
-      originalOwner: 'Mother',
+      assignedTo: 'member_a',
+      originalOwner: 'member_a',
       status: 'completed',
       createdAt: '',
       updatedAt: '',
@@ -220,8 +258,8 @@ test('getNextUpcomingLoad identifies urgent today load or next future load', () 
       id: 'today',
       scheduledDate: '2026-10-22',
       originalDate: '2026-10-22',
-      assignedTo: 'Me',
-      originalOwner: 'Me',
+      assignedTo: 'member_b',
+      originalOwner: 'member_b',
       status: 'planned',
       createdAt: '',
       updatedAt: '',
@@ -230,8 +268,8 @@ test('getNextUpcomingLoad identifies urgent today load or next future load', () 
       id: 'tomorrow',
       scheduledDate: '2026-10-23',
       originalDate: '2026-10-23',
-      assignedTo: 'Mother',
-      originalOwner: 'Mother',
+      assignedTo: 'member_a',
+      originalOwner: 'member_a',
       status: 'planned',
       createdAt: '',
       updatedAt: '',
@@ -242,20 +280,20 @@ test('getNextUpcomingLoad identifies urgent today load or next future load', () 
   assert.equal(next?.id, 'today');
 });
 
-test('validateGuestName rejects blank names and duplicates', () => {
-  assert.equal(validateGuestName('').isValid, false);
-  assert.equal(validateGuestName('   ').isValid, false);
-  assert.equal(validateGuestName('Payal').isValid, false);
-  assert.equal(validateGuestName('ashok').isValid, false);
-  assert.equal(validateGuestName('Arman').isValid, false);
-  assert.equal(validateGuestName('Shared Bedding').isValid, false);
-  assert.equal(validateGuestName('Rohan').isValid, true);
+test('validateGuestName rejects blank names and duplicates against dynamic members', () => {
+  assert.equal(validateGuestName('', SAMPLE_MEMBERS).isValid, false);
+  assert.equal(validateGuestName('   ', SAMPLE_MEMBERS).isValid, false);
+  assert.equal(validateGuestName('Member A', SAMPLE_MEMBERS).isValid, false);
+  assert.equal(validateGuestName('member b', SAMPLE_MEMBERS).isValid, false);
+  assert.equal(validateGuestName('Shared Bedding', SAMPLE_MEMBERS).isValid, false);
+  assert.equal(validateGuestName('Guest', SAMPLE_MEMBERS).isValid, false);
+  assert.equal(validateGuestName('Visitor Sam', SAMPLE_MEMBERS).isValid, true);
 });
 
-test('detectRescheduleConflict flags conflict when scheduling guest laundry on allocated family day', () => {
+test('detectRescheduleConflict flags conflict when scheduling guest laundry on allocated member day', () => {
   const guestLoad: LaundryLoad = {
     id: 'load_guest_test',
-    scheduledDate: '2026-10-19', // Monday (allocated to Mother/Payal)
+    scheduledDate: '2026-10-19', // Monday (Member A)
     originalDate: '2026-10-19',
     assignedTo: 'Guest',
     originalOwner: 'Guest',
@@ -268,26 +306,27 @@ test('detectRescheduleConflict flags conflict when scheduling guest laundry on a
     guestLoad,
     '2026-10-19',
     [],
-    DEFAULT_WEEKLY_ALLOCATION
+    SAMPLE_ALLOCATION,
+    SAMPLE_MEMBERS
   );
 
   assert.equal(conflict.hasConflict, true);
-  assert.match(conflict.message || '', /normally allocated to Payal/);
+  assert.match(conflict.message || '', /normally allocated to Member A/);
 });
 
-test('isDeletableSchedule correctly identifies manually added one-off schedules vs recurring base slots', () => {
-  // 1. Regular recurring base load (Monday for Mother/Payal) -> Cannot be deleted
+test('isDeletableSchedule distinguishes manually added one-offs from recurring slots', () => {
+  // 1. Recurring base load (Monday for Member A) -> Protected
   const baseLoad: LaundryLoad = {
-    id: 'load_2026-10-19_Mother',
+    id: 'load_2026-10-19_member_a',
     scheduledDate: '2026-10-19',
     originalDate: '2026-10-19',
-    assignedTo: 'Mother',
-    originalOwner: 'Mother',
+    assignedTo: 'member_a',
+    originalOwner: 'member_a',
     status: 'planned',
     createdAt: '',
     updatedAt: '',
   };
-  assert.equal(isDeletableSchedule(baseLoad, DEFAULT_WEEKLY_ALLOCATION), false);
+  assert.equal(isDeletableSchedule(baseLoad, SAMPLE_ALLOCATION), false);
 
   // 2. Guest load -> Deletable
   const guestLoad: LaundryLoad = {
@@ -300,19 +339,19 @@ test('isDeletableSchedule correctly identifies manually added one-off schedules 
     createdAt: '',
     updatedAt: '',
   };
-  assert.equal(isDeletableSchedule(guestLoad, DEFAULT_WEEKLY_ALLOCATION), true);
+  assert.equal(isDeletableSchedule(guestLoad, SAMPLE_ALLOCATION), true);
 
-  // 3. Extra wash load created with timestamp suffix -> Deletable
-  const extraLoad: LaundryLoad = {
-    id: 'load_2026-10-19_Mother_1792744957280',
-    scheduledDate: '2026-10-19',
-    originalDate: '2026-10-19',
-    assignedTo: 'Mother',
-    originalOwner: 'Mother',
+  // 3. Load on an unassigned day (Thursday, null) -> Deletable
+  const unassignedDayLoad: LaundryLoad = {
+    id: 'load_2026-10-22_member_a_1792744957280',
+    scheduledDate: '2026-10-22',
+    originalDate: '2026-10-22',
+    assignedTo: 'member_a',
+    originalOwner: 'member_a',
     status: 'planned',
     notes: 'Extra wash load',
     createdAt: '',
     updatedAt: '',
   };
-  assert.equal(isDeletableSchedule(extraLoad, DEFAULT_WEEKLY_ALLOCATION), true);
+  assert.equal(isDeletableSchedule(unassignedDayLoad, SAMPLE_ALLOCATION), true);
 });

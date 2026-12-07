@@ -4,17 +4,18 @@
  */
 
 import React, { useState } from 'react';
-import { LaundryLoad, getOccupantDisplayName } from '../types/laundry';
+import { LaundryLoad, HouseholdMember, getOccupantDisplayName, isSharedOccupant } from '../types/laundry';
 import { MessageSquare, X } from 'lucide-react';
 
 interface NotesModalProps {
   load: LaundryLoad;
+  members: HouseholdMember[];
   guestDisplayName?: string;
   onClose: () => void;
   onSaveNote: (load: LaundryLoad, note: string) => Promise<void>;
 }
 
-export const NotesModal: React.FC<NotesModalProps> = ({ load, guestDisplayName, onClose, onSaveNote }) => {
+export const NotesModal: React.FC<NotesModalProps> = ({ load, members, guestDisplayName, onClose, onSaveNote }) => {
   const [note, setNote] = useState(load.notes || '');
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +45,9 @@ export const NotesModal: React.FC<NotesModalProps> = ({ load, guestDisplayName, 
             <div>
               <h2 className="text-sm font-bold text-slate-900">Laundry Notes</h2>
               <p className="text-xs text-slate-500">
-                {load.assignedTo === 'Bedding' ? 'Shared Bedding' : `${getOccupantDisplayName(load.assignedTo, guestDisplayName)}'s Load`}
+                {isSharedOccupant(load.assignedTo, members)
+                  ? getOccupantDisplayName(load.assignedTo, members, guestDisplayName)
+                  : `${getOccupantDisplayName(load.assignedTo, members, guestDisplayName)}'s Load`}
               </p>
             </div>
           </div>

@@ -4,14 +4,15 @@
  */
 
 import React, { useState, useMemo } from 'react';
-import { LaundryLoad, LoadStatus, WeeklyAllocation } from '../types/laundry';
+import { LaundryLoad, LoadStatus, HouseholdMember, WeeklyAllocation } from '../types/laundry';
 import { addDays, formatKolkataDisplay, getTodayKolkata } from '../utils/kolkataDate';
 import { detectRescheduleConflict } from '../utils/scheduleRules';
-import { UserPlus, AlertTriangle, Calendar, X, CheckCircle2 } from 'lucide-react';
+import { UserPlus, AlertTriangle, X } from 'lucide-react';
 
 interface AddGuestLoadModalProps {
   guestDisplayName: string;
   allLoads: LaundryLoad[];
+  members: HouseholdMember[];
   weeklyAllocation: WeeklyAllocation;
   onClose: () => void;
   onAddGuestLoad: (
@@ -25,6 +26,7 @@ interface AddGuestLoadModalProps {
 export const AddGuestLoadModal: React.FC<AddGuestLoadModalProps> = ({
   guestDisplayName,
   allLoads,
+  members,
   weeklyAllocation,
   onClose,
   onAddGuestLoad,
@@ -50,8 +52,8 @@ export const AddGuestLoadModal: React.FC<AddGuestLoadModalProps> = ({
       createdAt: '',
       updatedAt: '',
     };
-    return detectRescheduleConflict(tempLoad, date, allLoads, weeklyAllocation);
-  }, [date, status, allLoads, weeklyAllocation]);
+    return detectRescheduleConflict(tempLoad, date, allLoads, weeklyAllocation, members);
+  }, [date, status, allLoads, weeklyAllocation, members]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
