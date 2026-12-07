@@ -38,6 +38,43 @@ export function createMemberId(name: string, existingMembers: HouseholdMember[])
 }
 
 /**
+ * Validates the household members list:
+ * - Between 1 and 10 members
+ * - Non-blank names up to 40 chars
+ * - No reserved names ('guest', 'unassigned')
+ * - No case-insensitive duplicate member names
+ */
+export function validateMembersList(members: HouseholdMember[]): { isValid: boolean; error?: string } {
+  if (!Array.isArray(members) || members.length < 1) {
+    return { isValid: false, error: 'Add at least 1 household member.' };
+  }
+  if (members.length > 10) {
+    return { isValid: false, error: 'You can add up to 10 household members.' };
+  }
+
+  const seenNames = new Set<string>();
+  for (const member of members) {
+    const trimmed = member.name.trim();
+    if (!trimmed) {
+      return { isValid: false, error: 'Member names cannot be blank.' };
+    }
+    if (trimmed.length > 40) {
+      return { isValid: false, error: 'Member names must be 40 characters or fewer.' };
+    }
+    const lower = trimmed.toLowerCase();
+    if (lower === 'guest' || lower === 'unassigned') {
+      return { isValid: false, error: `"${trimmed}" is reserved and cannot be used as a member name.` };
+    }
+    if (seenNames.has(lower)) {
+      return { isValid: false, error: `Duplicate member name "${trimmed}". Each member must have a unique name.` };
+    }
+    seenNames.add(lower);
+  }
+
+  return { isValid: true };
+}
+
+/**
  * Validates that the household has at least one member and every assigned weekday
  * maps to a valid member ID (null means unassigned and is always allowed).
  */
@@ -45,11 +82,9 @@ export function validateWeeklyAllocation(
   allocation: WeeklyAllocation,
   members: HouseholdMember[]
 ): { isValid: boolean; error?: string } {
-  if (!members || members.length < 1) {
-    return {
-      isValid: false,
-      error: 'Add at least 1 household member before saving the schedule.',
-    };
+  const membersCheck = validateMembersList(members);
+  if (!membersCheck.isValid) {
+    return membersCheck;
   }
 
   const validMemberIds = new Set(members.map((m) => m.id));
@@ -245,8 +280,8 @@ export function getNextUpcomingLoad(loads: LaundryLoad[], todayKolkata: string):
 
 /**
  * Determines whether a load is a manually added one-off schedule that can be deleted.
- * Recurring base weekly allocation slots (load_YYYY-MM-DD_<memberId>) matching the current
- * weekly allocation are protected from accidental deletion.
+ * Recurring base weekly allocation slots (load_<originalDate>_<originalOwner>) matching
+ * the household's recurring allocation on originalDate remain protected even when rain-delayed.
  */
 export function isDeletableSchedule(load: LaundryLoad, weeklyAllocation: WeeklyAllocation): boolean {
   if (load.assignedTo === 'Guest' || load.originalOwner === 'Guest') {
@@ -258,10 +293,12 @@ export function isDeletableSchedule(load: LaundryLoad, weeklyAllocation: WeeklyA
   if (load.notes === 'Extra wash load') {
     return true;
   }
-  const dayIndex = getCurrentKolkataDayOfWeek(load.scheduledDate) as 0 | 1 | 2 | 3 | 4 | 5 | 6;
-  const allocated = weeklyAllocation[dayIndex];
-  if (allocated === null || allocated !== load.assignedTo) {
-    return true;
+
+  const origDayIndex = getCurrentKolkataDayOfWeek(load.originalDate) as 0 | 1 | 2 | 3 | 4 | 5 | 6;
+  const expectedBaseId = `load_${load.originalDate}_${load.originalOwner}`;
+  if (load.id === expectedBaseId && weeklyAllocation[origDayIndex] === load.originalOwner) {
+    return false;
   }
-  return false;
+
+  return true;
 }

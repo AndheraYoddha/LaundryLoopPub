@@ -5,7 +5,7 @@
 
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
@@ -22,31 +22,36 @@ export enum OperationType {
   WRITE = 'write',
 }
 
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-}
-
-export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+/**
+ * Logs a sanitized Firestore error without leaking auth metadata or raw paths to users,
+ * and returns a clean user-facing error message.
+ */
+export function getFriendlyFirestoreErrorMessage(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): string {
   const rawMessage = error instanceof Error ? error.message : String(error);
   const sanitizedMessage = rawMessage.replace(/[\r\n]+/g, ' ').slice(0, 300);
-  const errInfo: FirestoreErrorInfo = {
-    error: sanitizedMessage,
+  console.error('Firestore Error:', {
     operationType,
     path,
-  };
-  console.error('Firestore Error:', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+    error: sanitizedMessage,
+  });
+
+  const lower = sanitizedMessage.toLowerCase();
+  if (lower.includes('permission-denied') || lower.includes('permission_denied') || lower.includes('insufficient permissions')) {
+    return 'Permission denied while saving changes. Check your household code or security rules.';
+  }
+  if (lower.includes('unavailable') || lower.includes('offline') || lower.includes('network')) {
+    return 'Could not sync with cloud. Check your internet connection and try again.';
+  }
+  return 'Could not sync with cloud. Check your internet connection or household settings.';
 }
 
-// Initial test connection check per Firebase skill instructions
-export async function testConnection(): Promise<void> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Firebase connection check: client is offline or network is waiting.');
-    }
-  }
+/**
+ * Logs sanitized Firestore error details and throws a clean user-facing Error.
+ */
+export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+  throw new Error(getFriendlyFirestoreErrorMessage(error, operationType, path));
 }

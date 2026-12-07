@@ -84,20 +84,14 @@ export const EditAllocationModal: React.FC<EditAllocationModalProps> = ({
   };
 
   const cleanedMembers = members.map((m) => ({ ...m, name: m.name.trim() }));
-  const hasBlankMemberName = cleanedMembers.some((m) => !m.name);
   const allocationValidation = validateWeeklyAllocation(allocation, cleanedMembers);
   const guestValidation = guestEnabled ? validateGuestName(guestName, cleanedMembers) : { isValid: true };
 
-  const isFormValid = !hasBlankMemberName && allocationValidation.isValid && guestValidation.isValid;
+  const isFormValid = allocationValidation.isValid && guestValidation.isValid;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-
-    if (hasBlankMemberName) {
-      setError('Member names cannot be blank.');
-      return;
-    }
 
     if (!allocationValidation.isValid) {
       setError(allocationValidation.error || 'Invalid schedule allocation.');

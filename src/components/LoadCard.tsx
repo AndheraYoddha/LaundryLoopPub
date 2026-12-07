@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   LaundryLoad,
   LoadStatus,
@@ -47,6 +47,32 @@ export const LoadCard: React.FC<LoadCardProps> = ({
   onDeleteLoad,
 }) => {
   const [showStatusMenu, setShowStatusMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showStatusMenu) return;
+
+    const handleClickOutside = (event: MouseEvent | TouchEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setShowStatusMenu(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowStatusMenu(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showStatusMenu]);
+
   const isPostponed = load.scheduledDate !== load.originalDate;
   const occupantColors = getMemberColorClasses(load.assignedTo, members);
   const occupantLabel = getOccupantDisplayName(load.assignedTo, members, guestDisplayName);
@@ -118,7 +144,7 @@ export const LoadCard: React.FC<LoadCardProps> = ({
         </div>
 
         {/* Status Dropdown Trigger */}
-        <div className="relative">
+        <div className="relative" ref={menuRef}>
           <button
             onClick={() => setShowStatusMenu(!showStatusMenu)}
             aria-label={`Change status for ${occupantLabel}`}

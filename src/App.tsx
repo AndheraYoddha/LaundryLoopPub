@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { User, onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import {
   collection,
@@ -14,7 +14,13 @@ import {
   deleteDoc,
   getDoc,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType, testConnection } from './firebase';
+import {
+  auth,
+  db,
+  getFriendlyFirestoreErrorMessage,
+  handleFirestoreError,
+  OperationType,
+} from './firebase';
 import {
   LaundryLoad,
   LoadStatus,
@@ -56,10 +62,46 @@ import { DeleteScheduleModal } from './components/DeleteScheduleModal';
 import { DeviceNotificationsModal } from './components/DeviceNotificationsModal';
 import { InAppNotificationBanner } from './components/InAppNotificationBanner';
 import { LaundryLoopLogo } from './components/LaundryLoopLogo';
-import { Loader2, RefreshCw, KeyRound, Shuffle, AlertCircle, ArrowRight } from 'lucide-react';
+import { Loader2, RefreshCw, KeyRound, Shuffle, AlertCircle, ArrowRight, X } from 'lucide-react';
 
 const HOUSEHOLD_STORAGE_KEY = 'laundryloop_household_id_v1';
 const HOUSEHOLD_CODE_REGEX = /^[a-zA-Z0-9-]{10,48}$/;
+const WEAK_HOUSEHOLD_CODES = new Set([
+  'familyhome',
+  'laundryloop',
+  'password123',
+  'household1',
+  'familylaundry',
+  'qwertyuiop',
+  '1234567890',
+  '0987654321',
+  'abcdefghij',
+]);
+
+function isWeakHouseholdCode(code: string): boolean {
+  const normalized = code.toLowerCase().replace(/-/g, '');
+  if (!normalized || WEAK_HOUSEHOLD_CODES.has(normalized) || WEAK_HOUSEHOLD_CODES.has(code.toLowerCase())) {
+    return true;
+  }
+  // Reject all identical characters (e.g., "aaaaaaaaaa", "1111-1111-11")
+  if (/^(.)\1+$/.test(normalized)) {
+    return true;
+  }
+  // Reject purely sequential ascending or descending sequences
+  const ascDigits = '01234567890123456789';
+  const descDigits = '98765432109876543210';
+  const ascAlpha = 'abcdefghijklmnopqrstuvwxyz';
+  const descAlpha = 'zyxwvutsrqponmlkjihgfedcba';
+  if (
+    ascDigits.includes(normalized) ||
+    descDigits.includes(normalized) ||
+    ascAlpha.includes(normalized) ||
+    descAlpha.includes(normalized)
+  ) {
+    return true;
+  }
+  return false;
+}
 
 function getSavedHouseholdId(): string {
   if (typeof window === 'undefined') return '';
@@ -116,11 +158,13 @@ export default function App() {
   const [loads, setLoads] = useState<LaundryLoad[]>([]);
   const [isConfigLoading, setIsConfigLoading] = useState(true);
   const [isDataLoading, setIsDataLoading] = useState(true);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const inFlightLoadIdsRef = useRef<Set<string>>(new Set());
 
-  // Active view states
-  const todayStr = useMemo(() => getTodayKolkata(), []);
+  // Active view states (reactive date so midnight rollover updates automatically)
+  const [todayStr, setTodayStr] = useState<string>(() => getTodayKolkata());
   const [currentWeekDays, setCurrentWeekDays] = useState<string[]>(() =>
-    getMondayToSundayWeek(todayStr)
+    getMondayToSundayWeek(getTodayKolkata())
   );
   const [selectedFilter, setSelectedFilter] = useState<Occupant | 'All'>('All');
 
@@ -137,9 +181,33 @@ export default function App() {
   );
   const [inAppAlerts, setInAppAlerts] = useState<InAppAlert[]>([]);
 
-  // 1. Check Firestore connection on boot
+  // 1. Keep Kolkata date & current week synchronized across midnight rollovers
   useEffect(() => {
-    testConnection().catch(console.warn);
+    const syncToday = () => {
+      const nextToday = getTodayKolkata();
+      setTodayStr((prevToday) => {
+        if (prevToday !== nextToday) {
+          const prevDefaultMonday = getMondayToSundayWeek(prevToday)[0];
+          setCurrentWeekDays((prevWeek) =>
+            prevWeek[0] === prevDefaultMonday ? getMondayToSundayWeek(nextToday) : prevWeek
+          );
+        }
+        return nextToday;
+      });
+    };
+
+    const interval = setInterval(syncToday, 60000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') syncToday();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', syncToday);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', syncToday);
+    };
   }, []);
 
   // 2. Silent Anonymous Auth State Listener
@@ -179,6 +247,12 @@ export default function App() {
     const cleaned = householdInput.trim().toLowerCase();
     if (!HOUSEHOLD_CODE_REGEX.test(cleaned)) {
       setHouseholdError('Use 10–48 letters, numbers, or hyphens (e.g., home-4k9x-m2p7-q8r3).');
+      return;
+    }
+    if (isWeakHouseholdCode(cleaned)) {
+      setHouseholdError(
+        'This household code is too easy to guess. Tap "Generate Random Code" below or choose a stronger unique phrase.'
+      );
       return;
     }
     setHouseholdError(null);
@@ -224,6 +298,7 @@ export default function App() {
 
     setIsConfigLoading(true);
     setIsDataLoading(true);
+    setSyncError(null);
 
     const configDocRef = doc(db, 'households', householdId, 'config', 'master');
     const loadsColRef = collection(db, 'households', householdId, 'loads');
@@ -244,17 +319,25 @@ export default function App() {
             updatedAt: raw.updatedAt || new Date().toISOString(),
             updatedBy: raw.updatedBy,
           });
+          setSyncError(null);
           setIsConfigLoading(false);
         } else {
           const initialConfig: HouseholdConfig = {
             ...createEmptyConfig(householdId),
-            updatedBy: currentUser.uid || 'household',
+            updatedBy: currentUser.uid,
           };
           try {
             await setDoc(configDocRef, initialConfig);
             setConfig(initialConfig);
+            setSyncError(null);
           } catch (err) {
-            handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/config/master`);
+            setSyncError(
+              getFriendlyFirestoreErrorMessage(
+                err,
+                OperationType.WRITE,
+                `households/${householdId}/config/master`
+              )
+            );
           } finally {
             setIsConfigLoading(false);
           }
@@ -262,7 +345,13 @@ export default function App() {
       },
       (error) => {
         setIsConfigLoading(false);
-        handleFirestoreError(error, OperationType.GET, `households/${householdId}/config/master`);
+        setSyncError(
+          getFriendlyFirestoreErrorMessage(
+            error,
+            OperationType.GET,
+            `households/${householdId}/config/master`
+          )
+        );
       }
     );
 
@@ -274,11 +363,18 @@ export default function App() {
           docs.push(d.data() as LaundryLoad);
         });
         setLoads(docs);
+        setSyncError(null);
         setIsDataLoading(false);
       },
       (error) => {
         setIsDataLoading(false);
-        handleFirestoreError(error, OperationType.GET, `households/${householdId}/loads`);
+        setSyncError(
+          getFriendlyFirestoreErrorMessage(
+            error,
+            OperationType.GET,
+            `households/${householdId}/loads`
+          )
+        );
       }
     );
 
@@ -305,7 +401,8 @@ export default function App() {
           (l) => l.id === docId || (l.scheduledDate === dateStr && l.assignedTo === assignedPerson)
         );
 
-        if (!existsLocally) {
+        if (!existsLocally && !inFlightLoadIdsRef.current.has(docId)) {
+          inFlightLoadIdsRef.current.add(docId);
           const loadDocRef = doc(db, 'households', householdId, 'loads', docId);
           try {
             const snap = await getDoc(loadDocRef);
@@ -324,6 +421,8 @@ export default function App() {
             }
           } catch (err) {
             console.warn('Note on safe load init:', err);
+          } finally {
+            inFlightLoadIdsRef.current.delete(docId);
           }
         }
       }
@@ -354,10 +453,11 @@ export default function App() {
         machineCapacityKg: 9,
         ...(config.guestConfig ? { guestConfig: config.guestConfig } : {}),
         updatedAt: new Date().toISOString(),
-        updatedBy: currentUser.uid || 'household',
+        updatedBy: currentUser.uid,
       };
       try {
         await setDoc(configDocRef, nextConfig, { merge: true });
+        setSyncError(null);
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/config/master`);
       }
@@ -397,8 +497,15 @@ export default function App() {
           status,
           updatedAt: new Date().toISOString(),
         });
+        setSyncError(null);
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/loads/${load.id}`);
+        setSyncError(
+          getFriendlyFirestoreErrorMessage(
+            err,
+            OperationType.UPDATE,
+            `households/${householdId}/loads/${load.id}`
+          )
+        );
       }
     },
     [currentUser, householdId]
@@ -462,7 +569,7 @@ export default function App() {
           guestConfig,
           setupCompleted: true,
           updatedAt: new Date().toISOString(),
-          updatedBy: currentUser.uid || 'household',
+          updatedBy: currentUser.uid,
         });
         if (
           selectedFilter !== 'All' &&
@@ -535,8 +642,15 @@ export default function App() {
       const loadRef = doc(db, 'households', householdId, 'loads', docId);
       try {
         await setDoc(loadRef, extraLoad);
+        setSyncError(null);
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/loads/${docId}`);
+        setSyncError(
+          getFriendlyFirestoreErrorMessage(
+            err,
+            OperationType.WRITE,
+            `households/${householdId}/loads/${docId}`
+          )
+        );
       }
     },
     [currentUser, householdId]
@@ -666,7 +780,7 @@ export default function App() {
         <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8">
           <div className="text-center mb-6">
             <LaundryLoopLogo className="w-14 h-14 mx-auto mb-3 shadow-sm rounded-2xl" />
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Family Laundry</h1>
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">LaundryLoop</h1>
             <p className="text-xs text-slate-500 mt-1">
               Join or Create Household • Real-time sync with no login required
             </p>
@@ -811,6 +925,27 @@ export default function App() {
       />
 
       <main className="flex-1 max-w-xl w-full mx-auto px-4 py-4 space-y-4">
+        {/* Cloud Sync Error Banner */}
+        {syncError && (
+          <div
+            role="alert"
+            className="bg-rose-50 border border-rose-200 text-rose-900 rounded-2xl p-3 flex items-start justify-between gap-2 text-xs shadow-2xs"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{syncError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSyncError(null)}
+              aria-label="Dismiss sync error"
+              className="p-0.5 text-rose-500 hover:text-rose-800 rounded-md cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {/* Device In-App Reminder Banner Fallback */}
         <InAppNotificationBanner alerts={inAppAlerts} onDismissAlert={handleDismissAlert} />
 

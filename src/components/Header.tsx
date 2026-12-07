@@ -62,7 +62,7 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="flex items-center gap-2.5">
             <LaundryLoopLogo className="w-9 h-9 shadow-xs rounded-xl shrink-0" />
             <div>
-              <h1 className="text-base font-bold text-slate-900 leading-tight">Family Laundry</h1>
+              <h1 className="text-base font-bold text-slate-900 leading-tight">LaundryLoop</h1>
               <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
                 <span className="text-slate-800 font-semibold">{todayDayName}</span>
                 <span>•</span>

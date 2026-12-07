@@ -47,6 +47,18 @@ export function clearLastNotificationError(): void {
   lastNotificationError = null;
 }
 
+const REMINDER_TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * Validates HH:MM (24h) reminder time strings, falling back to '08:00' if malformed.
+ */
+export function sanitizeReminderTime(time: unknown): string {
+  if (typeof time === 'string' && REMINDER_TIME_REGEX.test(time.trim())) {
+    return time.trim();
+  }
+  return '08:00';
+}
+
 /**
  * Loads device-specific notification preferences from localStorage
  */
@@ -59,7 +71,7 @@ export function getDeviceNotificationSettings(): DeviceNotificationSettings {
     return {
       enabled: Boolean(parsed.enabled),
       occupant: typeof parsed.occupant === 'string' ? parsed.occupant : '',
-      reminderTime: parsed.reminderTime || '08:00',
+      reminderTime: sanitizeReminderTime(parsed.reminderTime),
       notifyBedding: parsed.notifyBedding ?? true,
     };
   } catch {
@@ -232,7 +244,7 @@ export async function sendBrowserNotification(
 }
 
 export async function sendTestNotification(): Promise<{ success: boolean; error?: string }> {
-  const title = '🧺 Family Laundry Test';
+  const title = '🧺 LaundryLoop Test';
   const body = 'Reminders are working! You will be notified at your scheduled time.';
 
   if (Capacitor.isNativePlatform()) {
@@ -461,9 +473,7 @@ export function markNotifiedToday(loadId: string, todayKolkata: string): void {
     const log = getNotifiedLog();
     log[key] = nowIso;
 
-    const cutoffDate = new Date();
-    cutoffDate.setDate(cutoffDate.getDate() - 14);
-    const cutoffStr = cutoffDate.toISOString().slice(0, 10);
+    const cutoffStr = addDays(todayKolkata, -14);
 
     const pruned: Record<string, string> = {};
     for (const [k, v] of Object.entries(log)) {

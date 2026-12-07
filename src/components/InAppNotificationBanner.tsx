@@ -5,7 +5,7 @@
 
 import React from 'react';
 import { InAppAlert } from '../types/laundry';
-import { Bell, X, Shirt, Sparkles } from 'lucide-react';
+import { Bell, X, Sparkles } from 'lucide-react';
 
 interface InAppNotificationBannerProps {
   alerts: InAppAlert[];

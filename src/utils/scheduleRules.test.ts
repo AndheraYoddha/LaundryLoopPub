@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createMemberId,
+  validateMembersList,
   validateWeeklyAllocation,
   detectRescheduleConflict,
   calculateLaundryStats,
@@ -354,4 +355,41 @@ test('isDeletableSchedule distinguishes manually added one-offs from recurring s
     updatedAt: '',
   };
   assert.equal(isDeletableSchedule(unassignedDayLoad, SAMPLE_ALLOCATION), true);
+
+  // 4. Rain-delayed regular base load moved to an unassigned day -> Still protected (not deletable)
+  const delayedBaseLoad: LaundryLoad = {
+    id: 'load_2026-10-19_member_a',
+    scheduledDate: '2026-10-22', // Moved from Monday to Thursday (unassigned)
+    originalDate: '2026-10-19',  // Monday (allocated to member_a)
+    assignedTo: 'member_a',
+    originalOwner: 'member_a',
+    status: 'delayed',
+    delayReason: 'Rain',
+    createdAt: '',
+    updatedAt: '',
+  };
+  assert.equal(isDeletableSchedule(delayedBaseLoad, SAMPLE_ALLOCATION), false);
+});
+
+test('validateMembersList rejects duplicates, reserved names, blanks, and >10 members', () => {
+  assert.equal(validateMembersList(SAMPLE_MEMBERS).isValid, true);
+  assert.equal(validateMembersList([]).isValid, false);
+  assert.equal(validateMembersList([{ id: 'm1', name: '   ', color: 'sky' }]).isValid, false);
+  assert.equal(validateMembersList([{ id: 'm1', name: 'Guest', color: 'sky' }]).isValid, false);
+  assert.equal(validateMembersList([{ id: 'm1', name: 'unassigned', color: 'sky' }]).isValid, false);
+
+  // Case-insensitive duplicate check
+  const dupes: HouseholdMember[] = [
+    { id: 'm1', name: 'Alex', color: 'sky' },
+    { id: 'm2', name: 'alex', color: 'pink' },
+  ];
+  assert.equal(validateMembersList(dupes).isValid, false);
+
+  // Max 10 members check
+  const eleven: HouseholdMember[] = Array.from({ length: 11 }, (_, i) => ({
+    id: `m_${i}`,
+    name: `Member ${i + 1}`,
+    color: 'sky',
+  }));
+  assert.equal(validateMembersList(eleven).isValid, false);
 });

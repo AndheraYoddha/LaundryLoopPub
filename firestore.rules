@@ -37,6 +37,38 @@ service cloud.firestore {
       return status in ['planned', 'washing', 'drying', 'completed', 'delayed', 'skipped'];
     }
 
+    function isValidMemberColor(c) {
+      return c in ['sky', 'pink', 'emerald', 'amber', 'violet', 'rose', 'teal', 'indigo'];
+    }
+
+    function isValidMember(m) {
+      return m is map
+        && m.keys().hasAll(['id', 'name', 'color'])
+        && m.keys().hasOnly(['id', 'name', 'color', 'isShared'])
+        && isValidOccupant(m.id)
+        && m.id != 'Guest'
+        && m.name is string
+        && m.name.size() > 0
+        && m.name.size() <= 40
+        && isValidMemberColor(m.color)
+        && (!('isShared' in m) || m.isShared is bool);
+    }
+
+    function isValidMembersList(members) {
+      return members is list
+        && members.size() <= 10
+        && (members.size() < 1 || isValidMember(members[0]))
+        && (members.size() < 2 || isValidMember(members[1]))
+        && (members.size() < 3 || isValidMember(members[2]))
+        && (members.size() < 4 || isValidMember(members[3]))
+        && (members.size() < 5 || isValidMember(members[4]))
+        && (members.size() < 6 || isValidMember(members[5]))
+        && (members.size() < 7 || isValidMember(members[6]))
+        && (members.size() < 8 || isValidMember(members[7]))
+        && (members.size() < 9 || isValidMember(members[8]))
+        && (members.size() < 10 || isValidMember(members[9]));
+    }
+
     function isValidWeeklyAllocation(alloc) {
       return alloc is map
         && alloc.size() == 7
@@ -66,11 +98,11 @@ service cloud.firestore {
         && isValidHouseholdId(data.householdId)
         && isValidWeeklyAllocation(data.weeklyAllocation)
         && data.machineCapacityKg is number && data.machineCapacityKg > 0 && data.machineCapacityKg <= 25
-        && (!('members' in data) || (data.members is list && data.members.size() <= 12))
+        && (!('members' in data) || isValidMembersList(data.members))
         && (!('setupCompleted' in data) || (data.setupCompleted is bool))
         && (!('guestConfig' in data) || isValidGuestConfig(data.guestConfig))
         && data.updatedAt is string && data.updatedAt.size() <= 64
-        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128));
+        && (!('updatedBy' in data) || data.updatedBy == request.auth.uid);
     }
 
     function isValidLoad(data) {
@@ -124,17 +156,18 @@ service cloud.firestore {
             )
           );
 
-        // Allows updating load status, notes, or delays while protecting immortal fields
+        // Allows updating load status, notes, or delays while protecting immutable ownership and dates
         allow update: if isApprovedHousehold()
           && isValidHouseholdId(householdId)
           && isValidId(loadId)
           && isValidLoad(request.resource.data)
           && request.resource.data.id == resource.data.id
+          && request.resource.data.assignedTo == resource.data.assignedTo
           && request.resource.data.originalDate == resource.data.originalDate
           && request.resource.data.originalOwner == resource.data.originalOwner
           && request.resource.data.createdAt == resource.data.createdAt;
 
-        allow delete: if isApprovedHousehold() && isValidId(householdId) && isValidId(loadId);
+        allow delete: if isApprovedHousehold() && isValidHouseholdId(householdId) && isValidId(loadId);
       }
     }
   }

@@ -182,21 +182,30 @@ export const RainDelayModal: React.FC<RainDelayModalProps> = ({
             <div className="flex items-center gap-1.5 mt-2">
               <button
                 type="button"
-                onClick={() => setNewDate(addDays(todayStr, 1))}
+                onClick={() => {
+                  setNewDate(addDays(todayStr, 1));
+                  setConfirmedConflict(false);
+                }}
                 className="py-1 px-2.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-[11px] font-medium text-slate-700 cursor-pointer"
               >
                 Tomorrow
               </button>
               <button
                 type="button"
-                onClick={() => setNewDate(addDays(todayStr, 2))}
+                onClick={() => {
+                  setNewDate(addDays(todayStr, 2));
+                  setConfirmedConflict(false);
+                }}
                 className="py-1 px-2.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-[11px] font-medium text-slate-700 cursor-pointer"
               >
                 In 2 Days
               </button>
               <button
                 type="button"
-                onClick={() => setNewDate(addDays(todayStr, 3))}
+                onClick={() => {
+                  setNewDate(addDays(todayStr, 3));
+                  setConfirmedConflict(false);
+                }}
                 className="py-1 px-2.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-[11px] font-medium text-slate-700 cursor-pointer"
               >
                 In 3 Days

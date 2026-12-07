@@ -41,13 +41,26 @@ export function getCurrentKolkataDayOfWeek(dateStr?: string): number {
 }
 
 /**
- * Parses a YYYY-MM-DD string into a Date object anchored to midnight in Kolkata
+ * Parses a YYYY-MM-DD string into a Date object anchored to mid-day in Kolkata.
+ * Falls back cleanly to today's date if malformed so Intl formatters never throw.
  */
 export function parseKolkataDate(dateStr: string): Date {
-  const [year, month, day] = dateStr.split('-').map(Number);
-  // Construct date in UTC then adjust or construct standard Date
-  const date = new Date(Date.UTC(year, month - 1, day, 6, 0, 0)); // Approx mid-day in IST
-  return date;
+  if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const [year, month, day] = dateStr.split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day, 6, 0, 0));
+    if (
+      !Number.isNaN(date.getTime()) &&
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    ) {
+      return date;
+    }
+  }
+
+  const today = getTodayKolkata();
+  const [y, m, d] = today.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 6, 0, 0));
 }
 
 /**

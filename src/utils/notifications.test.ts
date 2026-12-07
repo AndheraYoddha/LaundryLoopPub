@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_NOTIFICATION_SETTINGS,
+  sanitizeReminderTime,
   hasBeenNotifiedToday,
   checkDueReminders,
   markNotifiedToday,
@@ -162,4 +163,16 @@ test('hasBeenNotifiedToday and markNotifiedToday prevent multiple reminders on s
   assert.equal(hasBeenNotifiedToday(testId, today), false);
   markNotifiedToday(testId, today);
   assert.equal(hasBeenNotifiedToday(testId, today), true);
+});
+
+test('sanitizeReminderTime falls back to 08:00 for malformed values and keeps valid HH:MM', () => {
+  assert.equal(sanitizeReminderTime('07:30'), '07:30');
+  assert.equal(sanitizeReminderTime('23:59'), '23:59');
+  assert.equal(sanitizeReminderTime('00:00'), '00:00');
+  assert.equal(sanitizeReminderTime('25:00'), '08:00');
+  assert.equal(sanitizeReminderTime('08:99'), '08:00');
+  assert.equal(sanitizeReminderTime('8:00'), '08:00');
+  assert.equal(sanitizeReminderTime('not-a-time'), '08:00');
+  assert.equal(sanitizeReminderTime(undefined), '08:00');
+  assert.equal(sanitizeReminderTime(null), '08:00');
 });

@@ -9,7 +9,7 @@ import {
   WeeklyAllocation,
   EMPTY_WEEKLY_ALLOCATION,
 } from '../types/laundry';
-import { validateWeeklyAllocation } from '../utils/scheduleRules';
+import { validateMembersList, validateWeeklyAllocation } from '../utils/scheduleRules';
 import { MembersListEditor, WeeklyScheduleAssigner } from './HouseholdMembersEditor';
 import { LaundryLoopLogo } from './LaundryLoopLogo';
 import {
@@ -81,12 +81,9 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
   const handleNextStep = () => {
     setError(null);
     const cleanedMembers = members.map((m) => ({ ...m, name: m.name.trim() }));
-    if (cleanedMembers.length < 1) {
-      setError('Add at least 1 household member to continue.');
-      return;
-    }
-    if (cleanedMembers.some((m) => !m.name)) {
-      setError('Member names cannot be blank.');
+    const check = validateMembersList(cleanedMembers);
+    if (!check.isValid) {
+      setError(check.error || 'Please review your household member names.');
       return;
     }
     setMembers(cleanedMembers);
@@ -98,11 +95,6 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
     setError(null);
 
     const cleanedMembers = members.map((m) => ({ ...m, name: m.name.trim() }));
-    if (cleanedMembers.some((m) => !m.name)) {
-      setError('Member names cannot be blank.');
-      return;
-    }
-
     const validation = validateWeeklyAllocation(allocation, cleanedMembers);
     if (!validation.isValid) {
       setError(validation.error || 'Please review your schedule settings.');

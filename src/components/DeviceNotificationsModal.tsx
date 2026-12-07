@@ -161,7 +161,7 @@ export const DeviceNotificationsModal: React.FC<DeviceNotificationsModalProps> =
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <p className="leading-snug">
                 {Capacitor.isNativePlatform()
-                  ? 'Notification permission was denied. Please enable Notifications for Family Laundry in Android App Settings.'
+                  ? 'Notification permission was denied. Please enable Notifications for LaundryLoop in Android App Settings.'
                   : !isBrowserNotificationSupported()
                   ? 'Browser notifications are not supported here. In-app reminder banners will still be shown.'
                   : 'Browser notifications are blocked. Enable notifications for this site in your browser settings, or rely on in-app banners.'}
